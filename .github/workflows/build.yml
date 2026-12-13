@@ -113,16 +113,31 @@ jobs:
           retention-days: 30
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes on version tags, and on every push to main so the
+    # "latest" download link always serves the newest build.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - name: Publish a GitHub release with both builds
+      - name: Publish or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" money-android.apk money-windows.zip --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" money-android.apk money-windows.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" money-android.apk money-windows.zip --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Money $TAG" --latest \
+              --notes "Android: download money-android.apk and open it to install. Windows: unzip money-windows.zip and run finance_app.exe."
+          fi

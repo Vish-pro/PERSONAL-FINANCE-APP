@@ -1,5 +1,7 @@
 # Money: personal finance app (Android + Windows)
 
+**Download the newest build:** [Android APK](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-android.apk) · [Windows zip](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-windows.zip). Every push to `main` refreshes these.
+
 One Flutter codebase. GitHub Actions builds an Android APK and a Windows app on every push to `main`.
 
 **Screens**
