@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/sync.dart';
@@ -19,6 +21,17 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   bool _started = false;
+  Timer? _timer;
+
+  /// How often to pull from the sheet while the app is open.
+  static const syncEvery = Duration(minutes: 5);
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(syncEvery, (_) {
+      if (mounted) AppScope.of(context).sync.sync();
+    });
+  }
 
   static const _dest = <(IconData, IconData, String)>[
     (Icons.dashboard_outlined, Icons.dashboard, 'Overview'),
@@ -41,18 +54,25 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final d = AppScope.of(context);
       // Pull the nightly update's rows as soon as the app opens.
       d.auth.restore().then((_) => d.sync.sync());
+      _startTimer();
     }
   }
 
   @override
   void dispose() {
+    _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) AppScope.of(context).sync.sync();
+    if (state == AppLifecycleState.resumed) {
+      AppScope.of(context).sync.sync();
+      _startTimer();
+    } else if (state == AppLifecycleState.paused) {
+      _timer?.cancel();
+    }
   }
 
   @override
