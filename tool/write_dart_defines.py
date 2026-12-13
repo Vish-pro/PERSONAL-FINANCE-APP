@@ -10,7 +10,6 @@ import sys
 
 KEYS = (
     "SHEET_ID",
-    "GOOGLE_WEB_CLIENT_ID",
     "GOOGLE_DESKTOP_CLIENT_ID",
     "GOOGLE_DESKTOP_CLIENT_SECRET",
 )

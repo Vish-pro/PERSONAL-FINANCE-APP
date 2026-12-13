@@ -1,17 +1,14 @@
 /// Build-time configuration, supplied with `--dart-define` (see README).
 ///
-/// Nothing here is committed with real values: OAuth client IDs and the
-/// sheet ID come from GitHub Actions secrets or your local build command.
+/// Nothing here is committed with real values. Normally all of it is entered
+/// in the app's Settings screen instead.
 abstract final class AppConfig {
   /// Google Sheet that the nightly email routine feeds. Can also be set in
   /// the app's Settings screen, which takes precedence.
   static const String defaultSheetId = String.fromEnvironment('SHEET_ID');
 
-  /// Web OAuth client ID, used as `serverClientId` by Google Sign-In on Android.
-  static const String googleWebClientId =
-      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
-
-  /// Desktop OAuth client used by the Windows loopback sign-in flow.
+  /// Optional built-in Desktop OAuth client for the browser sign-in flow on
+  /// Android and Windows. Usually left empty and entered in Settings.
   static const String googleDesktopClientId =
       String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_ID');
   static const String googleDesktopClientSecret =

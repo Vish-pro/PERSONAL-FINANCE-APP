@@ -32,6 +32,15 @@ class SettingsPage extends StatelessWidget {
                     title: Text(d.auth.signedIn ? (d.auth.label ?? 'Signed in') : 'Not signed in'),
                     subtitle: const Text('Used only to read and append to your tracker sheet.'),
                   ),
+                  ListTile(
+                    leading: const Icon(Icons.key_outlined),
+                    title: const Text('Google sign-in client'),
+                    subtitle: Text(d.auth.clientId == null
+                        ? 'Not set. Add your Desktop OAuth client ID and secret.'
+                        : _shortId(d.auth.clientId!)),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: () => _editClient(context, d),
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: Align(
@@ -116,6 +125,56 @@ class SettingsPage extends StatelessWidget {
     } on Object catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Sign-in didn\'t finish: $e')));
     }
+  }
+
+  String _shortId(String id) {
+    final cut = id.indexOf('-');
+    final head = cut > 0 ? id.substring(0, cut) : id;
+    return head.length > 6 ? 'Client ${head.substring(0, 6)}… set' : 'Client set';
+  }
+
+  Future<void> _editClient(BuildContext context, AppData d) async {
+    final id = TextEditingController(text: d.auth.clientId ?? '');
+    final secret = TextEditingController();
+    final result = await showDialog<OAuthClient?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Google sign-in client'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('From Google Cloud, Clients, your Desktop app client. '
+                'You can also paste the whole downloaded JSON into the first box.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: id,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(labelText: 'Client ID'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: secret,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Client secret'),
+            ),
+          ]),
+        ),
+        actions: [
+          if (d.auth.clientId != null)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, const OAuthClient('', '')),
+              child: const Text('Remove'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, OAuthClient.parse(id.text, secret.text)),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (result == null) return;
+    await d.auth.setClient(result.id.isEmpty ? null : result);
   }
 
   Future<void> _editSheetId(BuildContext context, AppData d, String current) async {

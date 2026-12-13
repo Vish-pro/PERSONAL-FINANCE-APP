@@ -32,7 +32,7 @@ android {
         applicationId = "space.vishwa.finance_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // google_sign_in_android needs 24.
+        // flutter_secure_storage and sqlite need a recent Android; 24 is Android 7.
         minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION

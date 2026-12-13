@@ -36,47 +36,46 @@ Spending excludes transfers, self transfers, card bill payments, EMIs, fixed dep
 ### 1. Google Cloud project (for Sheets access)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the **Google Sheets API**.
-2. **OAuth consent screen:** user type *External*, add your Gmail as a test user, and add the scope `.../auth/spreadsheets`.
-   - In *Testing* status Google expires refresh tokens after 7 days, so you'd sign in again weekly. To avoid that, set it to *In production*. As an unverified personal app you'll see an "unverified app" warning on sign-in; continue past it. No verification is needed for your own use.
-3. **Credentials → Create OAuth client ID**, three times:
-   - **Android**: package name `space.vishwa.finance_app`, SHA-1 of your release key (step 2 below).
-   - **Web application**: no redirect URIs needed. Its client ID is `GOOGLE_WEB_CLIENT_ID` (Android sign-in uses it as the server client ID).
-   - **Desktop app**: gives `GOOGLE_DESKTOP_CLIENT_ID` and `GOOGLE_DESKTOP_CLIENT_SECRET` for Windows. Google treats desktop client secrets as non-confidential, but they still stay out of the repo.
+2. **Google Auth Platform → Branding / Audience:** user type *External*, add your Gmail as a test user.
+   - In *Testing* status Google expires refresh tokens after 7 days, so you'd sign in again weekly. To avoid that, publish it (*In production*). As an unverified personal app you'll see an "unverified app" warning on sign-in; continue past it. No verification is needed for your own use (under 100 users).
+3. **Google Auth Platform → Clients → Create client**, type **Desktop app**. Copy its client ID and secret, or download its JSON.
+4. In the app on each device: **Settings → Google sign-in client**, paste the client ID (or the whole JSON) and the secret, Save, then **Sign in with Google**.
 
-### 2. Android signing key
+One Desktop client serves Android and Windows. Sign-in opens the browser, Google redirects to `127.0.0.1` on the device, and the app keeps the refresh token in the OS secure store. It doesn't depend on the APK's signing key, so there's no SHA-1 to register. Google treats Desktop client secrets as non-confidential, but they still stay out of this repo.
 
-Google sign-in on Android is tied to the key's SHA-1, so the APK needs the same key every build.
+**Before a public launch:** the `spreadsheets` scope is *sensitive*, so more than 100 users needs Google's app verification. Switching to `drive.file` (access only to sheets the app creates or the user picks) is non-sensitive and avoids that. A store release should also use an Android OAuth client with a fixed signing key (step 2).
+
+### 2. Android signing key (optional for now)
+
+Without these secrets each CI build signs with a fresh debug key, so a new APK won't install over the old one: uninstall first. Your synced data comes back from the sheet; entries still waiting to sync are lost. To fix that:
 
 ```bash
 keytool -genkeypair -v -keystore money-release.jks -alias money -keyalg RSA -keysize 2048 -validity 10000
-keytool -list -v -keystore money-release.jks -alias money   # copy the SHA1 line into the Android OAuth client
 base64 -w0 money-release.jks > money-release.jks.b64        # PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes("money-release.jks"))
 ```
 
 Keep `money-release.jks` and its password somewhere safe (a password manager). Lose it and you'll have to uninstall the app to install a new build.
 
-### 3. GitHub secrets
+### 3. GitHub secrets (optional)
 
 Repo → *Settings → Secrets and variables → Actions → New repository secret*:
 
 | Secret | Value |
 | --- | --- |
-| `GOOGLE_WEB_CLIENT_ID` | Web client ID |
-| `GOOGLE_DESKTOP_CLIENT_ID` | Desktop client ID |
-| `GOOGLE_DESKTOP_CLIENT_SECRET` | Desktop client secret |
 | `ANDROID_KEYSTORE_BASE64` | Contents of `money-release.jks.b64` |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | `money` (or your alias) |
 | `ANDROID_KEY_PASSWORD` | Key password (if different from the keystore's) |
+| `GOOGLE_DESKTOP_CLIENT_ID` / `GOOGLE_DESKTOP_CLIENT_SECRET` | Only if you want a client built in instead of entering it in Settings |
 
-Then re-run the **Build** workflow (Actions → Build → Run workflow).
+Then push to `main` or re-run the **Build** workflow.
 
 ## Install
 
-- **Builds:** Actions → latest **Build** run → *Artifacts*: `money-android` (APK) and `money-windows` (zip). Tag a commit `v1.0.0` to get a GitHub Release with both attached.
+- **Builds:** use the download links at the top, or Actions → latest **Build** run → *Artifacts*.
 - **Android:** unzip, open the APK on the phone, allow "install unknown apps" for your browser or file manager.
 - **Windows:** unzip anywhere, run `finance_app.exe`. SmartScreen may warn because it's unsigned: *More info → Run anyway*.
-- In the app: **Settings → Sign in with Google**, then paste your sheet's link or ID under **Sheet ID**. The repo is public, so the sheet ID is never built into the app; it stays on your device. On Windows, sign-in opens your browser and returns to the app.
+- In the app: **Settings → Google sign-in client**, then **Sign in with Google**, then paste your sheet's link or ID under **Sheet ID**. The repo is public, so the sheet ID is never built into the app; it stays on your device. Sign-in opens your browser; when it says you can close the page, switch back to the app.
 
 ## Development
 
@@ -96,7 +95,7 @@ Tests use made-up data only. Never commit real account numbers, balances, keysto
 ```
 lib/
   config.dart            build-time settings and sheet ranges
-  auth/google_auth.dart  Android (google_sign_in) and Windows (OAuth loopback) sign-in
+  auth/google_auth.dart  Google sign-in (OAuth Desktop client, browser loopback) for Android and Windows
   data/db.dart           SQLite schema and queries (drift)
   data/sheet_parse.dart  sheet cell parsing, dedupe keys
   data/sync.dart         pull / push / dedupe

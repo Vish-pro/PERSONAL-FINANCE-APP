@@ -1,18 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis_auth/auth_io.dart' as gauth;
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
 
-/// Thrown when a sign-in can't proceed because a build-time OAuth setting is
-/// missing; the message says which one.
+/// Thrown when sign-in can't start because no OAuth client is set up yet;
+/// the message says what to do.
 class AuthConfigError implements Exception {
   AuthConfigError(this.message);
   final String message;
@@ -20,15 +18,49 @@ class AuthConfigError implements Exception {
   String toString() => message;
 }
 
+/// An OAuth "Desktop app" client, as entered in Settings or built in.
+class OAuthClient {
+  const OAuthClient(this.id, this.secret);
+  final String id;
+  final String secret;
+
+  /// Accepts the client ID on its own, or the whole JSON file that Google
+  /// Cloud lets you download for the client (`{"installed": {...}}`).
+  static OAuthClient? parse(String idOrJson, String secret) {
+    final text = idOrJson.trim();
+    if (text.startsWith('{')) {
+      try {
+        final map = jsonDecode(text) as Map<String, dynamic>;
+        final inner = (map['installed'] ?? map['web'] ?? map) as Map<String, dynamic>;
+        final id = (inner['client_id'] as String?)?.trim() ?? '';
+        final s = (inner['client_secret'] as String?)?.trim() ?? secret.trim();
+        return id.isEmpty ? null : OAuthClient(id, s);
+      } on Object {
+        return null;
+      }
+    }
+    return text.isEmpty ? null : OAuthClient(text, secret.trim());
+  }
+}
+
 /// Gives the sync service an HTTP client authorised for the Sheets API.
 abstract class GoogleAuth extends ChangeNotifier {
-  factory GoogleAuth() =>
-      Platform.isAndroid ? _AndroidAuth() : _DesktopAuth();
+  factory GoogleAuth() => _BrowserAuth();
+
   /// For subclasses, including test fakes.
   GoogleAuth.base();
 
   bool get signedIn;
   String? get label;
+
+  /// Whether an OAuth client is available (entered in Settings or built in).
+  bool get hasClient => false;
+
+  /// Client ID shown in Settings, or null when none is set.
+  String? get clientId => null;
+
+  /// Saves the OAuth client entered in Settings. Signs out if it changed.
+  Future<void> setClient(OAuthClient? client) async {}
 
   /// Restores a previous sign-in without showing any UI.
   Future<void> restore();
@@ -43,96 +75,21 @@ abstract class GoogleAuth extends ChangeNotifier {
   Future<http.Client?> client({bool interactive = false});
 }
 
-// ---------------------------------------------------------------- Android --
+/// OAuth "Desktop app" loopback flow, used on Android and Windows: opens the
+/// browser, listens on 127.0.0.1 for the redirect, then keeps the refresh
+/// token in the OS credential store via flutter_secure_storage. One Desktop
+/// client works on every device, and it doesn't depend on the APK's signing
+/// key, so there is no SHA-1 to register.
+class _BrowserAuth extends GoogleAuth {
+  _BrowserAuth() : super.base();
 
-class _AndroidAuth extends GoogleAuth {
-  _AndroidAuth() : super.base();
+  static const _credsKey = 'google_credentials';
+  static const _idKey = 'google_client_id';
+  static const _secretKey = 'google_client_secret';
 
-  final GoogleSignIn _gsi = GoogleSignIn.instance;
-  bool _initialised = false;
-  GoogleSignInAccount? _account;
-
-  @override
-  bool get signedIn => _account != null;
-  @override
-  String? get label => _account?.email;
-
-  Future<void> _init() async {
-    if (_initialised) return;
-    if (AppConfig.googleWebClientId.isEmpty) {
-      throw AuthConfigError(
-          'This build has no GOOGLE_WEB_CLIENT_ID. See the README, section "Google sign-in".');
-    }
-    await _gsi.initialize(serverClientId: AppConfig.googleWebClientId);
-    _initialised = true;
-  }
-
-  @override
-  Future<void> restore() async {
-    try {
-      await _init();
-      _account = await _gsi.attemptLightweightAuthentication();
-    } on Object catch (e) {
-      debugPrint('Silent sign-in failed: $e');
-      _account = null;
-    }
-    notifyListeners();
-  }
-
-  @override
-  Future<void> signIn() async {
-    await _init();
-    _account = await _gsi.authenticate(scopeHint: AppConfig.sheetsScopes);
-    await _account!.authorizationClient.authorizeScopes(AppConfig.sheetsScopes);
-    notifyListeners();
-  }
-
-  @override
-  Future<void> signOut() async {
-    if (_initialised) await _gsi.disconnect();
-    _account = null;
-    notifyListeners();
-  }
-
-  @override
-  Future<http.Client?> client({bool interactive = false}) async {
-    final account = _account;
-    if (account == null) return null;
-    final headers = await account.authorizationClient.authorizationHeaders(
-      AppConfig.sheetsScopes,
-      promptIfNecessary: interactive,
-    );
-    if (headers == null) return null;
-    return _HeaderClient(headers);
-  }
-}
-
-class _HeaderClient extends http.BaseClient {
-  _HeaderClient(this._headers);
-  final Map<String, String> _headers;
-  final http.Client _inner = http.Client();
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    request.headers.addAll(_headers);
-    return _inner.send(request);
-  }
-
-  @override
-  void close() => _inner.close();
-}
-
-// ---------------------------------------------------------------- Windows --
-
-/// OAuth "Desktop app" loopback flow: opens the browser, listens on
-/// localhost for the redirect, then keeps the refresh token in the OS
-/// credential store (Windows Credential Manager via flutter_secure_storage).
-class _DesktopAuth extends GoogleAuth {
-  _DesktopAuth() : super.base();
-
-  static const _storeKey = 'google_credentials';
   final FlutterSecureStorage _store = const FlutterSecureStorage();
   gauth.AccessCredentials? _creds;
+  OAuthClient? _client;
   StreamSubscription<gauth.AccessCredentials>? _updates;
 
   @override
@@ -140,23 +97,53 @@ class _DesktopAuth extends GoogleAuth {
   @override
   String? get label => signedIn ? 'Google account connected' : null;
 
-  gauth.ClientId get _clientId {
-    if (AppConfig.googleDesktopClientId.isEmpty) {
-      throw AuthConfigError(
-          'This build has no GOOGLE_DESKTOP_CLIENT_ID. See the README, section "Google sign-in".');
-    }
-    return gauth.ClientId(
-      AppConfig.googleDesktopClientId,
-      AppConfig.googleDesktopClientSecret.isEmpty
+  OAuthClient? get _effective =>
+      _client ??
+      (AppConfig.googleDesktopClientId.isEmpty
           ? null
-          : AppConfig.googleDesktopClientSecret,
-    );
+          : const OAuthClient(
+              AppConfig.googleDesktopClientId, AppConfig.googleDesktopClientSecret));
+
+  @override
+  bool get hasClient => _effective != null;
+  @override
+  String? get clientId => _effective?.id;
+
+  gauth.ClientId get _clientId {
+    final c = _effective;
+    if (c == null) {
+      throw AuthConfigError(
+          'Add your Google OAuth client first: Settings, then "Google sign-in client". The README explains how to get one.');
+    }
+    return gauth.ClientId(c.id, c.secret.isEmpty ? null : c.secret);
+  }
+
+  @override
+  Future<void> setClient(OAuthClient? client) async {
+    final changed = client?.id != _client?.id || client?.secret != _client?.secret;
+    if (client == null) {
+      await _store.delete(key: _idKey);
+      await _store.delete(key: _secretKey);
+    } else {
+      await _store.write(key: _idKey, value: client.id);
+      await _store.write(key: _secretKey, value: client.secret);
+    }
+    _client = client;
+    if (changed) {
+      await signOut();
+    } else {
+      notifyListeners();
+    }
   }
 
   @override
   Future<void> restore() async {
     try {
-      final raw = await _store.read(key: _storeKey);
+      final id = await _store.read(key: _idKey);
+      if (id != null && id.isNotEmpty) {
+        _client = OAuthClient(id, await _store.read(key: _secretKey) ?? '');
+      }
+      final raw = await _store.read(key: _credsKey);
       if (raw != null) {
         _creds = gauth.AccessCredentials.fromJson(
             jsonDecode(raw) as Map<String, dynamic>);
@@ -170,15 +157,16 @@ class _DesktopAuth extends GoogleAuth {
 
   Future<void> _save(gauth.AccessCredentials c) async {
     _creds = c;
-    await _store.write(key: _storeKey, value: jsonEncode(c.toJson()));
+    await _store.write(key: _credsKey, value: jsonEncode(c.toJson()));
   }
 
   @override
   Future<void> signIn() async {
+    final id = _clientId;
     final base = http.Client();
     try {
       final creds = await gauth.obtainAccessCredentialsViaUserConsent(
-        _clientId,
+        id,
         AppConfig.sheetsScopes,
         base,
         (url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
@@ -194,7 +182,7 @@ class _DesktopAuth extends GoogleAuth {
   Future<void> signOut() async {
     await _updates?.cancel();
     _creds = null;
-    await _store.delete(key: _storeKey);
+    await _store.delete(key: _credsKey);
     notifyListeners();
   }
 
