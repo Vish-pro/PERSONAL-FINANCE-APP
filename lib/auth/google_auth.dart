@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import 'oauth_flow.dart';
 
 /// Thrown when sign-in can't start because no OAuth client is set up yet;
 /// the message says what to do.
@@ -61,6 +63,13 @@ abstract class GoogleAuth extends ChangeNotifier {
 
   /// Saves the OAuth client entered in Settings. Signs out if it changed.
   Future<void> setClient(OAuthClient? client) async {}
+
+  /// True while a browser sign-in has started and not finished. Settings then
+  /// offers to finish it by pasting the address the browser ended on.
+  bool get signInPending => false;
+
+  /// Finishes a pending sign-in from the address the browser ended on.
+  Future<void> finishSignIn(String browserAddress) async {}
 
   /// Restores a previous sign-in without showing any UI.
   Future<void> restore();
@@ -143,6 +152,15 @@ class _BrowserAuth extends GoogleAuth {
       if (id != null && id.isNotEmpty) {
         _client = OAuthClient(id, await _store.read(key: _secretKey) ?? '');
       }
+      final pend = await _store.read(key: _pendingKey);
+      if (pend != null) {
+        final p = PendingSignIn.fromJson(jsonDecode(pend) as Map<String, dynamic>);
+        if (p.expired) {
+          await _store.delete(key: _pendingKey);
+        } else {
+          _pending = p;
+        }
+      }
       final raw = await _store.read(key: _credsKey);
       if (raw != null) {
         _creds = gauth.AccessCredentials.fromJson(
@@ -160,22 +178,93 @@ class _BrowserAuth extends GoogleAuth {
     await _store.write(key: _credsKey, value: jsonEncode(c.toJson()));
   }
 
+  static const _pendingKey = 'google_pending_sign_in';
+  PendingSignIn? _pending;
+  Completer<String>? _waiting;
+
+  @override
+  bool get signInPending => _pending != null && !_pending!.expired;
+
+  Future<void> _setPending(PendingSignIn? p) async {
+    _pending = p;
+    if (p == null) {
+      await _store.delete(key: _pendingKey);
+    } else {
+      await _store.write(key: _pendingKey, value: jsonEncode(p.toJson()));
+    }
+    notifyListeners();
+  }
+
+  OAuthClient get _oauth {
+    _clientId; // throws AuthConfigError when missing
+    return _effective!;
+  }
+
+  /// Browser sign-in. The app listens on 127.0.0.1 for Google's redirect.
+  /// If Android stops the app meanwhile, the browser shows "can't be
+  /// reached"; the user copies that address and pastes it in Settings, which
+  /// calls [finishSignIn] with the details saved here.
   @override
   Future<void> signIn() async {
-    final id = _clientId;
+    final client = _oauth;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final pending = PendingSignIn.start(server.port);
+    await _setPending(pending);
+    final waiting = _waiting = Completer<String>();
+    server.listen((req) async {
+      final q = req.uri.queryParameters;
+      if (!q.containsKey('code') && !q.containsKey('error')) {
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+        return;
+      }
+      try {
+        final code = parseRedirect(req.uri.toString(), pending);
+        req.response.headers.contentType = ContentType.html;
+        req.response.write(signedInPage);
+        if (!waiting.isCompleted) waiting.complete(code);
+      } on Object catch (e) {
+        req.response.write('Sign-in failed: $e');
+        if (!waiting.isCompleted) waiting.completeError(e);
+      }
+      await req.response.close();
+    });
+    try {
+      await launchUrl(authUrl(client, pending, AppConfig.sheetsScopes),
+          mode: LaunchMode.externalApplication);
+      final code = await waiting.future.timeout(const Duration(minutes: 15));
+      await _exchange(client, pending, code);
+    } finally {
+      _waiting = null;
+      await server.close(force: true);
+    }
+  }
+
+  @override
+  Future<void> finishSignIn(String browserAddress) async {
+    final p = _pending;
+    if (p == null || p.expired) {
+      await _setPending(null);
+      throw OAuthFlowError('That sign-in has expired. Tap Sign in with Google again.');
+    }
+    final code = parseRedirect(browserAddress, p);
+    final w = _waiting;
+    if (w != null && !w.isCompleted) {
+      w.complete(code); // signIn() is still waiting and does the exchange
+      return;
+    }
+    await _exchange(_oauth, p, code);
+  }
+
+  Future<void> _exchange(OAuthClient client, PendingSignIn p, String code) async {
     final base = http.Client();
     try {
-      final creds = await gauth.obtainAccessCredentialsViaUserConsent(
-        id,
-        AppConfig.sheetsScopes,
-        base,
-        (url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
-      );
+      final creds = await exchangeCode(base, client, p, code, AppConfig.sheetsScopes);
       await _save(creds);
     } finally {
       base.close();
     }
-    notifyListeners();
+    await _setPending(null);
   }
 
   @override

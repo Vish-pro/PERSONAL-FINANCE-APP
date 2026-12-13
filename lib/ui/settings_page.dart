@@ -1,4 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../auth/oauth_flow.dart';
 
 import '../auth/google_auth.dart';
 import '../config.dart';
@@ -41,6 +44,15 @@ class SettingsPage extends StatelessWidget {
                     trailing: const Icon(Icons.edit_outlined),
                     onTap: () => _editClient(context, d),
                   ),
+                  if (d.auth.signInPending && !d.auth.signedIn)
+                    ListTile(
+                      leading: const Icon(Icons.content_paste_go),
+                      title: const Text('Finish sign-in'),
+                      subtitle: const Text(
+                          'If the browser said "can\'t be reached", copy its address and paste it here.'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _finishSignIn(context, d),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: Align(
@@ -121,6 +133,52 @@ class SettingsPage extends StatelessWidget {
       await d.auth.signIn();
       await d.sync.sync(interactive: true);
     } on AuthConfigError catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on OAuthFlowError catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on Object catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Sign-in didn\'t finish: $e')));
+    }
+  }
+
+  Future<void> _finishSignIn(BuildContext context, AppData d) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final c = TextEditingController();
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Finish sign-in'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('In Chrome, tap the address bar on the "can\'t be reached" page, copy the whole address, and paste it here.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            maxLines: 3,
+            minLines: 1,
+            decoration: InputDecoration(
+              hintText: 'http://127.0.0.1:…/?state=…&code=…',
+              suffixIcon: IconButton(
+                tooltip: 'Paste',
+                icon: const Icon(Icons.content_paste),
+                onPressed: () async {
+                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (data?.text != null) c.text = data!.text!;
+                },
+              ),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Finish')),
+        ],
+      ),
+    );
+    if (v == null) return;
+    try {
+      await d.auth.finishSignIn(v);
+      await d.sync.sync(interactive: true);
+    } on OAuthFlowError catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } on Object catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Sign-in didn\'t finish: $e')));
