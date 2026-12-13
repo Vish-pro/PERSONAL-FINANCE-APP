@@ -49,12 +49,12 @@ android {
     productFlavors {
         create("personal") {
             dimension = "edition"
-            resValue("string", "app_name", "Money")
+            manifestPlaceholders["appLabel"] = "Money"
         }
         create("share") {
             dimension = "edition"
             applicationIdSuffix = ".share"
-            resValue("string", "app_name", "Money Tracker")
+            manifestPlaceholders["appLabel"] = "Money Tracker"
         }
     }
 
