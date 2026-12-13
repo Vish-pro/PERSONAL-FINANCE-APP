@@ -59,13 +59,30 @@ android {
     }
 
     signingConfigs {
+        // Sign with every scheme so all installers accept the APK.
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         if (hasReleaseKey) {
             create("release") {
                 keyAlias = keystoreProperties["keyAlias"] as String
                 keyPassword = keystoreProperties["keyPassword"] as String
                 storeFile = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
+        }
+    }
+
+    // Compress native libraries: a smaller download, and installers that
+    // reject uncompressed, page-aligned libraries accept the APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
