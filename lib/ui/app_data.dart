@@ -66,7 +66,7 @@ class AppData extends ChangeNotifier {
           balanceAfter: t.balanceAfter,
         ),
     ];
-    spend = [
+    spend = groupMerchants([
       for (final t in txns.reversed)
         ?toSpendItem(
           date: t.date,
@@ -77,7 +77,7 @@ class AppData extends ChangeNotifier {
           credit: t.credit,
           ref: t,
         ),
-    ];
+    ]);
     final accounts = <String>{for (final t in txns) t.account}.toList()..sort();
     final cards = accounts.where((a) => isCardAccount(a, configured: configuredCard));
     cardAccount = configuredCard?.isNotEmpty == true

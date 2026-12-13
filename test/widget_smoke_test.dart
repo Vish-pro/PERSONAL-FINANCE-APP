@@ -4,6 +4,7 @@ import 'package:finance_app/auth/google_auth.dart';
 import 'package:finance_app/data/db.dart';
 import 'package:finance_app/main.dart';
 import 'package:finance_app/ui/app_data.dart';
+import 'package:finance_app/ui/pivot_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/date_symbol_data_local.dart';
@@ -92,11 +93,35 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('This month vs last month'));
       await tester.pumpAndSettle();
-      expect(find.text('Spending over time'), findsOneWidget);
+      expect(find.text('Pivot'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byIcon(Icons.show_chart));
+      final cellTap = find.descendant(of: find.byType(PivotTable), matching: find.byType(InkWell)).first;
+      await tester.ensureVisible(cellTap);
+      await tester.pumpAndSettle();
+      await tester.tap(cellTap);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('entr'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.byIcon(Icons.show_chart).last, 200,
+          scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.byIcon(Icons.show_chart).last);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Categories by month (pivot)'), 200,
+          scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.text('Categories by month (pivot)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pivot'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('All shops'));
+      await tester.pumpAndSettle();
+      expect(find.text('Shops and payees'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
       for (var i = 0; i < 3; i++) {
         await tester.pageBack();
         await tester.pumpAndSettle();

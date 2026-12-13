@@ -105,6 +105,93 @@ void main() {
   test('csv quotes text', () {
     final r = runReport(
         [_row('2026-06-02', 'Food & dining', 10.5)!], const ReportSpec(), now);
-    expect(reportCsv(r).split('\n')[1], '"Jun 2026",2026-06-02,"Bank ••1111","Food & dining","Sample",10.50');
+    expect(reportCsv(r).split('\n')[1], '"Jun 2026",2026-06-02,"Bank ••1111","Food & dining","Sample","Sample",10.50');
+  });
+
+  group('merchants', () {
+    test('clean names from descriptions', () {
+      expect(merchantOf('UPI · DEMO FOODS PRIVATE LIMIT'), 'Demo Foods');
+      expect(merchantOf('UPI · SAMPLE SUPERMARTS LT'), 'Sample Supermarts');
+      expect(merchantOf('UPI · MR DEMO SHOPKEEPER'), 'Demo Shopkeeper');
+      expect(merchantOf('ACH auto-debit · Razorpay (Demo EMI)'), 'Razorpay');
+      expect(merchantOf("Big Daddy's"), "Big Daddy's");
+      expect(merchantOf('Cafe Sample', 'Food & dining'), 'Cafe Sample');
+      expect(merchantOf('', 'Groceries'), 'Groceries');
+      expect(merchantKeyOf("Big Daddy's"), merchantKeyOf('BIG DADDYS'));
+      expect(merchantKeyOf('Sri Demo'), merchantKeyOf('SRIDEMO'));
+    });
+
+    test('variants and cut-off names group together', () {
+      final items = groupMerchants([
+        for (final d in ["UPI · BIG DADDYS", "Big Daddy's", 'Big Daddys', 'UPI · DEMOSUPERMARKET', 'UPI · DEMOSUPERMAR', 'UPI · CAFE'])
+          _row('2026-06-02', 'Food & dining', 100)!.withMerchant(merchantOf(d), merchantKeyOf(merchantOf(d))),
+      ]);
+      final t = merchantTotals(items);
+      expect(t.length, 3);
+      expect(t.first.count, 3);
+      expect(t[1].count, 2);
+      expect(t[1].name, 'Demosupermarket');
+    });
+
+    test('filter by merchant and search', () {
+      final items = groupMerchants([
+        toSpendItem(date: DateTime(2026, 6, 2), account: 'A', category: 'Food & dining', description: 'UPI · DEMO CAFE', debit: 120, credit: 0)!,
+        toSpendItem(date: DateTime(2026, 6, 3), account: 'A', category: 'Food & dining', description: 'UPI · OTHER PLACE', debit: 80, credit: 0)!,
+        toSpendItem(date: DateTime(2026, 5, 3), account: 'A', category: 'Food & dining', description: 'Demo Cafe', debit: 60, credit: 0)!,
+      ]);
+      final key = merchantKeyOf('Demo Cafe');
+      final spec = ReportSpec(merchants: {key}, compare: CompareMode.previous);
+      final r = runReport(items, spec, DateTime(2026, 6, 20));
+      expect(r.main.total, 120);
+      expect(r.other!.total, 60);
+      expect(reportTitle(spec, DateTime(2026, 6, 20), merchantNames: {key: 'Demo Cafe'}), 'Demo Cafe · Jun 2026 vs May 2026');
+      expect(runReport(items, const ReportSpec(search: 'other'), DateTime(2026, 6, 20)).main.total, 80);
+      expect(runReport(items, const ReportSpec(search: 'democafe'), DateTime(2026, 6, 20)).main.total, 120);
+      expect(ReportSpec.fromJson(spec.toJson()), spec);
+    });
+  });
+
+  group('pivot', () {
+    final items = groupMerchants([
+      for (var m = 1; m <= 4; m++)
+        for (final (cat, shop, amt) in [('Food & dining', 'UPI · DEMO CAFE', 100.0), ('Groceries', 'UPI · DEMO MART', 300.0), ('Food & dining', 'UPI · DEMO DINER', 50.0)])
+          toSpendItem(date: DateTime(2026, m, 10), account: m.isEven ? 'Card' : 'Bank', category: cat, description: shop, debit: amt * m, credit: 0)!,
+    ]);
+
+    test('rows only', () {
+      final p = runPivot(items, const ReportSpec());
+      expect(p.rows.map((r) => r.label), ['Groceries', 'Food & dining']);
+      expect(p.rowValue('Groceries'), 300.0 * 10);
+      expect(p.cols, isEmpty);
+      expect(p.total.count, 12);
+    });
+
+    test('merchant by month, average and count', () {
+      var p = runPivot(items, const ReportSpec(pivotRows: PivotField.merchant, pivotCols: PivotField.month));
+      expect(p.rows.first.label, 'Demo Mart');
+      expect(p.cols.map((c) => c.label), ['Jan 2026', 'Feb 2026', 'Mar 2026', 'Apr 2026']);
+      expect(p.cell(p.rows.first.key, '2026-03')!.sum, 900);
+      p = runPivot(items, const ReportSpec(pivotRows: PivotField.account, pivotCols: PivotField.category, pivotValue: PivotValue.average));
+      expect(p.rowValue('Card'), (150 * 2 + 300 * 2 + 150 * 4 + 300 * 4) / 6);
+      expect(p.cell('Bank', 'Groceries')!.value(PivotValue.count), 2);
+      final csv = pivotCsv(p).trim().split('\n');
+      expect(csv.first, '"Account (Average per entry)","Groceries","Food & dining","Total"');
+      expect(csv.last.startsWith('"Total"'), isTrue);
+    });
+
+    test('many columns fold into Other / Earlier', () {
+      var p = runPivot(items, const ReportSpec(pivotCols: PivotField.merchant), maxCols: 2);
+      expect(p.cols.map((c) => c.label), ['Demo Mart', 'Other']);
+      expect(p.colTotals[pivotOtherKey]!.count, 8);
+      p = runPivot(items, const ReportSpec(pivotCols: PivotField.month), maxCols: 3);
+      expect(p.cols.map((c) => c.label), ['Earlier', 'Mar 2026', 'Apr 2026']);
+      expect(p.cell('Groceries', pivotOtherKey)!.sum, 900);
+    });
+
+    test('same field for rows and columns means no columns', () {
+      final p = runPivot(items, const ReportSpec(pivotRows: PivotField.month, pivotCols: PivotField.month));
+      expect(p.cols, isEmpty);
+      expect(p.rows.map((r) => r.key), ['2026-01', '2026-02', '2026-03', '2026-04']);
+    });
   });
 }

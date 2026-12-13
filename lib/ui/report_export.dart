@@ -36,7 +36,7 @@ const _mainColor = 0xFF3F6FD8;
 const _otherColor = 0xFFB4C3E8;
 
 /// A PDF with the report's charts and tables.
-Future<Uint8List> buildReportPdf(ReportResult r, String title, {bool line = false}) async {
+Future<Uint8List> buildReportPdf(ReportResult r, String title, {bool line = false, PivotResult? pivot}) async {
   final doc = pw.Document(title: pdfText(title), creator: 'Money');
   final small = pw.TextStyle(fontSize: 8, color: PdfColors.grey700);
   final now = DateTime.now();
@@ -198,6 +198,64 @@ Future<Uint8List> buildReportPdf(ReportResult r, String title, {bool line = fals
     ]);
   }
 
+  List<pw.Widget> pivotSection(PivotResult p) {
+    if (p.rows.isEmpty) return [];
+    String val(PivotCell? c) => c == null || c.count == 0
+        ? '-'
+        : p.value == PivotValue.count
+            ? c.count.toString()
+            : inr(c.value(p.value));
+    final shown = p.rows.take(15).toList();
+    final maxV = shown.map((x) => p.rowValue(x.key)).fold(0.0, math.max);
+    final many = p.cols.length > 5;
+    final cellStyle = pw.TextStyle(fontSize: many ? 6.5 : 9);
+    const maxPivotRows = 300;
+    return [
+      heading('Pivot: ${pivotFieldLabels[p.rowsField]}'
+          '${p.cols.isEmpty ? '' : ' by ${pivotFieldLabels[p.colsField]!.toLowerCase()}'}'
+          ' (${pivotValueLabels[p.value]!.toLowerCase()})'),
+      for (final x in shown)
+        pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(vertical: 2),
+          child: pw.Row(children: [
+            pw.SizedBox(width: 120, child: pw.Text(pdfText(x.label), style: const pw.TextStyle(fontSize: 9), maxLines: 1)),
+            pw.Container(
+                width: maxV == 0 ? 0 : math.max(1, 300 * p.rowValue(x.key) / maxV), height: 7, color: _pdf(_mainColor)),
+            pw.SizedBox(width: 4),
+            pw.Text(pdfText(val(p.rowTotals[x.key])), style: small),
+          ]),
+        ),
+      pw.SizedBox(height: 10),
+      pw.TableHelper.fromTextArray(
+        headers: [
+          pdfText(pivotFieldLabels[p.rowsField]!),
+          for (final c in p.cols) pdfText(c.label),
+          p.cols.isEmpty ? pdfText(pivotValueLabels[p.value]!) : 'Total',
+        ],
+        data: [
+          for (final x in p.rows.take(maxPivotRows))
+            [pdfText(x.label), for (final c in p.cols) pdfText(val(p.cell(x.key, c.key))), pdfText(val(p.rowTotals[x.key]))],
+          ['Total', for (final c in p.cols) pdfText(val(p.colTotals[c.key])), pdfText(val(p.total))],
+        ],
+        headerStyle: cellStyle.copyWith(fontWeight: pw.FontWeight.bold),
+        cellStyle: cellStyle,
+        headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+        cellAlignment: pw.Alignment.centerRight,
+        cellAlignments: {0: pw.Alignment.centerLeft},
+        headerAlignments: {0: pw.Alignment.centerLeft},
+        border: const pw.TableBorder(horizontalInside: pw.BorderSide(color: PdfColors.grey300, width: .5)),
+        cellPadding: pw.EdgeInsets.symmetric(horizontal: many ? 2 : 4, vertical: 3),
+        columnWidths: {0: const pw.FlexColumnWidth(2.2)},
+        defaultColumnWidth: const pw.FlexColumnWidth(),
+      ),
+      if (p.rows.length > maxPivotRows)
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 6),
+          child: pw.Text('Showing $maxPivotRows of ${p.rows.length} rows. The pivot CSV has them all.', style: small),
+        ),
+    ];
+  }
+
   final mainLabel = spanLabel(r.main.span);
   final otherLabel = r.other == null ? null : spanLabel(r.other!.span);
   final seriesLegend = [(mainLabel, _mainColor), if (otherLabel != null) (otherLabel, _otherColor)];
@@ -224,6 +282,7 @@ Future<Uint8List> buildReportPdf(ReportResult r, String title, {bool line = fals
         ],
         _stat('Entries', '${items.length}'),
       ]),
+      if (pivot != null) ...pivotSection(pivot),
       heading('Spending over time'),
       if (trend != null) ...[trend, pw.SizedBox(height: 6), legend(seriesLegend), pw.SizedBox(height: 10)],
       table(trendTable(r)),

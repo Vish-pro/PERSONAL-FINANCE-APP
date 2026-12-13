@@ -8,14 +8,17 @@ import 'finance.dart' show dayOf, isSpendingCategory;
 
 /// One spending row: a debit (or a refund credit) in a spending category.
 class SpendItem {
-  const SpendItem({
+  SpendItem({
     required this.date,
     required this.account,
     required this.category,
     required this.description,
     required this.amount,
     this.ref,
-  });
+    String? merchant,
+    String? merchantKey,
+  })  : merchant = merchant ?? merchantOf(description, category),
+        merchantKey = merchantKey ?? merchantKeyOf(merchant ?? merchantOf(description, category));
 
   final DateTime date;
   final String account;
@@ -27,6 +30,123 @@ class SpendItem {
 
   /// The row this came from, for showing it in lists.
   final Object? ref;
+
+  /// Shop or payee, cleaned from the description, e.g. "Demo Cafe".
+  final String merchant;
+
+  /// Groups spelling variants of one merchant together.
+  final String merchantKey;
+
+  SpendItem withMerchant(String name, String key) => SpendItem(
+        date: date,
+        account: account,
+        category: category,
+        description: description,
+        amount: amount,
+        ref: ref,
+        merchant: name,
+        merchantKey: key,
+      );
+}
+
+/// Payment channels that come before the payee in a description, as in
+/// "UPI · DEMO CAFE PRIVATE LIMIT".
+const _channels = {
+  'upi', 'imps', 'neft', 'rtgs', 'pos', 'card', 'ach', 'ach auto-debit', 'nach', 'ecs',
+  'auto-debit', 'autopay', 'debit card', 'credit card', 'net banking', 'netbanking', 'bill pay',
+};
+
+const _honorifics = {'mr', 'mrs', 'ms', 'miss', 'dr', 'm/s'};
+
+/// Company words that only add noise; banks cut names at about 20 letters, so
+/// cut-off forms ("privat", "limit", "lt") are listed too.
+const _companyWords = {
+  'private', 'privat', 'priva', 'pvt', 'limited', 'limite', 'limit', 'limi', 'li', 'ltd', 'lt', 'llp', 'll',
+  'inc',
+  'india', 'co', 'company', 'corp', 'corporation', 'the',
+};
+
+String _title(String w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1).toLowerCase();
+
+/// The shop or payee for a description: the part after the payment channel
+/// ("UPI · SAMPLE MART" → "Sample Mart"), without honorifics or a note in brackets.
+/// Falls back to the description itself, or the category when it's empty.
+String merchantOf(String description, [String category = '']) {
+  var d = description.trim();
+  final parts = d.split(RegExp(r'\s+[·|/]\s+|\s+-\s+'));
+  if (parts.length > 1 && _channels.contains(parts.first.toLowerCase())) {
+    d = parts.skip(1).join(' ');
+  }
+  d = d.replaceAll(RegExp(r'\s*\([^)]*\)\s*'), ' ').trim();
+  var words = d.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  while (words.length > 1 && _honorifics.contains(words.first.toLowerCase().replaceAll('.', ''))) {
+    words = words.sublist(1);
+  }
+  while (words.length > 1 && _companyWords.contains(words.last.toLowerCase().replaceAll('.', ''))) {
+    words = words.sublist(0, words.length - 1);
+  }
+  if (words.isEmpty) return category.isEmpty ? 'Unknown' : category;
+  final allCaps = words.every((w) => w == w.toUpperCase());
+  return (allCaps ? words.map(_title) : words).join(' ');
+}
+
+/// Lower-case letters and digits only, so "Big Daddy's", "BIG DADDYS" and
+/// "Big Daddys" share one key.
+String merchantKeyOf(String merchant) => merchant.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+/// Merges merchants whose key is cut short by the bank ("samplesupermart"
+/// and "samplesupermarts") and gives each group its most used name.
+List<SpendItem> groupMerchants(List<SpendItem> items, {int minPrefix = 6}) {
+  final counts = <String, Map<String, int>>{};
+  for (final i in items) {
+    final names = counts[i.merchantKey] ??= {};
+    names.update(i.merchant, (c) => c + 1, ifAbsent: () => 1);
+  }
+  final keys = counts.keys.toList()..sort((a, b) => a.length.compareTo(b.length));
+  final canon = <String, String>{};
+  for (final k in keys) {
+    String? into;
+    if (k.length >= minPrefix) {
+      for (final shorter in keys) {
+        if (shorter.length >= k.length) break;
+        if (shorter.length >= minPrefix && k.startsWith(shorter)) {
+          into = canon[shorter] ?? shorter;
+          break;
+        }
+      }
+    }
+    canon[k] = into ?? k;
+  }
+  final names = <String, Map<String, int>>{};
+  counts.forEach((k, m) {
+    final target = names[canon[k]!] ??= {};
+    m.forEach((n, c) => target.update(n, (v) => v + c, ifAbsent: () => c));
+  });
+  final display = {
+    for (final e in names.entries)
+      e.key: (e.value.entries.toList()
+            ..sort((a, b) => b.value != a.value ? b.value.compareTo(a.value) : b.key.length.compareTo(a.key.length)))
+          .first
+          .key,
+  };
+  return [
+    for (final i in items) i.withMerchant(display[canon[i.merchantKey]]!, canon[i.merchantKey]!),
+  ];
+}
+
+/// Merchants by total spent, largest first: key → (name, total, count).
+List<({String key, String name, double total, int count})> merchantTotals(Iterable<SpendItem> items) {
+  final m = <String, ({String key, String name, double total, int count})>{};
+  for (final i in items) {
+    final o = m[i.merchantKey];
+    m[i.merchantKey] = (
+      key: i.merchantKey,
+      name: i.merchant,
+      total: (o?.total ?? 0) + i.amount,
+      count: (o?.count ?? 0) + 1,
+    );
+  }
+  return m.values.toList()..sort((a, b) => b.total.compareTo(a.total));
 }
 
 /// A spending item for one raw row, or null when the row is not spending.
@@ -116,16 +236,45 @@ enum CompareMode { none, previous, custom }
 
 enum Grouping { auto, day, week, month }
 
+/// What a pivot groups rows or columns by.
+enum PivotField { none, category, merchant, account, month, week, day }
+
+/// What each pivot cell shows.
+enum PivotValue { sum, count, average }
+
+const pivotFieldLabels = <PivotField, String>{
+  PivotField.none: 'Nothing',
+  PivotField.category: 'Category',
+  PivotField.merchant: 'Shop / payee',
+  PivotField.account: 'Account',
+  PivotField.month: 'Month',
+  PivotField.week: 'Week',
+  PivotField.day: 'Day',
+};
+
+const pivotValueLabels = <PivotValue, String>{
+  PivotValue.sum: 'Total spent',
+  PivotValue.count: 'Number of entries',
+  PivotValue.average: 'Average per entry',
+};
+
+bool isTimeField(PivotField f) => f == PivotField.month || f == PivotField.week || f == PivotField.day;
+
 /// What a report shows. Saved so it can be reopened; the figures never are.
 class ReportSpec {
   const ReportSpec({
     this.categories = const {},
     this.accounts = const {},
+    this.merchants = const {},
+    this.search = '',
     this.preset = RangePreset.thisMonth,
     this.customRange,
     this.compare = CompareMode.none,
     this.compareRange,
     this.grouping = Grouping.auto,
+    this.pivotRows = PivotField.category,
+    this.pivotCols = PivotField.none,
+    this.pivotValue = PivotValue.sum,
   });
 
   /// Empty means every spending category.
@@ -133,11 +282,20 @@ class ReportSpec {
 
   /// Empty means every account.
   final Set<String> accounts;
+
+  /// Merchant keys ([merchantKeyOf]); empty means every shop.
+  final Set<String> merchants;
+
+  /// Words to find in the description or merchant; empty means no search.
+  final String search;
   final RangePreset preset;
   final DateSpan? customRange;
   final CompareMode compare;
   final DateSpan? compareRange;
   final Grouping grouping;
+  final PivotField pivotRows;
+  final PivotField pivotCols;
+  final PivotValue pivotValue;
 
   DateSpan range(DateTime now) =>
       preset == RangePreset.custom && customRange != null ? customRange! : resolvePreset(preset, now);
@@ -151,20 +309,30 @@ class ReportSpec {
   ReportSpec copyWith({
     Set<String>? categories,
     Set<String>? accounts,
+    Set<String>? merchants,
+    String? search,
     RangePreset? preset,
     DateSpan? customRange,
     CompareMode? compare,
     DateSpan? compareRange,
     Grouping? grouping,
+    PivotField? pivotRows,
+    PivotField? pivotCols,
+    PivotValue? pivotValue,
   }) =>
       ReportSpec(
         categories: categories ?? this.categories,
         accounts: accounts ?? this.accounts,
+        merchants: merchants ?? this.merchants,
+        search: search ?? this.search,
         preset: preset ?? this.preset,
         customRange: customRange ?? this.customRange,
         compare: compare ?? this.compare,
         compareRange: compareRange ?? this.compareRange,
         grouping: grouping ?? this.grouping,
+        pivotRows: pivotRows ?? this.pivotRows,
+        pivotCols: pivotCols ?? this.pivotCols,
+        pivotValue: pivotValue ?? this.pivotValue,
       );
 
   static String _d(DateTime d) =>
@@ -180,11 +348,16 @@ class ReportSpec {
   Map<String, Object?> toJson() => {
         'categories': (categories.toList()..sort()),
         'accounts': (accounts.toList()..sort()),
+        if (merchants.isNotEmpty) 'merchants': (merchants.toList()..sort()),
+        if (search.trim().isNotEmpty) 'search': search.trim(),
         'preset': preset.name,
         'customRange': _span(customRange),
         'compare': compare.name,
         'compareRange': _span(compareRange),
         'grouping': grouping.name,
+        'pivotRows': pivotRows.name,
+        'pivotCols': pivotCols.name,
+        'pivotValue': pivotValue.name,
       };
 
   factory ReportSpec.fromJson(Map<String, Object?> j) {
@@ -193,11 +366,16 @@ class ReportSpec {
     return ReportSpec(
       categories: {...((j['categories'] as List?) ?? const []).map((e) => '$e')},
       accounts: {...((j['accounts'] as List?) ?? const []).map((e) => '$e')},
+      merchants: {...((j['merchants'] as List?) ?? const []).map((e) => '$e')},
+      search: j['search'] is String ? j['search'] as String : '',
       preset: pick(RangePreset.values, j['preset'], RangePreset.thisMonth),
       customRange: _readSpan(j['customRange']),
       compare: pick(CompareMode.values, j['compare'], CompareMode.none),
       compareRange: _readSpan(j['compareRange']),
       grouping: pick(Grouping.values, j['grouping'], Grouping.auto),
+      pivotRows: pick(PivotField.values, j['pivotRows'], PivotField.category),
+      pivotCols: pick(PivotField.values, j['pivotCols'], PivotField.none),
+      pivotValue: pick(PivotValue.values, j['pivotValue'], PivotValue.sum),
     );
   }
 
@@ -227,6 +405,7 @@ class PeriodResult {
   final List<SpendItem> items;
   final Map<String, double> byCategory;
   final List<Bucket> buckets;
+  late final merchants = merchantTotals(items);
   double get total => byCategory.values.fold(0.0, (s, v) => s + v);
 }
 
@@ -307,12 +486,22 @@ List<Bucket> bucketsFor(DateSpan s, Grouping g) {
   return out;
 }
 
+bool _matches(SpendItem i, List<String> words) {
+  if (words.isEmpty) return true;
+  final hay = '${i.description} ${i.merchant}'.toLowerCase();
+  final squashed = hay.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  return words.every((w) => hay.contains(w) || squashed.contains(w.replaceAll(RegExp(r'[^a-z0-9]'), '')));
+}
+
 PeriodResult _period(List<SpendItem> items, ReportSpec spec, DateSpan span, Grouping g) {
+  final words = spec.search.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   final picked = <SpendItem>[
     for (final i in items)
       if (span.contains(i.date) &&
           (spec.categories.isEmpty || spec.categories.contains(i.category)) &&
-          (spec.accounts.isEmpty || spec.accounts.contains(i.account)))
+          (spec.accounts.isEmpty || spec.accounts.contains(i.account)) &&
+          (spec.merchants.isEmpty || spec.merchants.contains(i.merchantKey)) &&
+          _matches(i, words))
         i,
   ]..sort((a, b) => b.date.compareTo(a.date));
   final byCat = <String, double>{};
@@ -347,15 +536,24 @@ ReportResult runReport(List<SpendItem> items, ReportSpec spec, DateTime now) {
 }
 
 /// A short title, for example "Food & dining · Jun 2026 vs May 2026".
-String reportTitle(ReportSpec spec, DateTime now) {
-  final cats = spec.categories.isEmpty
+String reportTitle(ReportSpec spec, DateTime now, {Map<String, String> merchantNames = const {}}) {
+  final shops = spec.merchants.isEmpty
+      ? ''
+      : spec.merchants.length <= 2
+          ? '${(spec.merchants.map((k) => merchantNames[k] ?? k).toList()..sort()).join(' + ')} · '
+          : '${spec.merchants.length} shops · ';
+  final find = spec.search.trim().isEmpty ? '' : ' · "${spec.search.trim()}"';
+  final cats = spec.categories.isEmpty && spec.merchants.isNotEmpty
+      ? ''
+      : spec.categories.isEmpty
       ? 'All spending'
       : spec.categories.length <= 2
           ? (spec.categories.toList()..sort()).join(' + ')
           : '${spec.categories.length} categories';
   final acc = spec.accounts.isEmpty ? '' : ' · ${spec.accounts.length == 1 ? spec.accounts.first : '${spec.accounts.length} accounts'}';
   final cmp = spec.comparison(now);
-  return '$cats$acc · ${spanLabel(spec.range(now))}${cmp == null ? '' : ' vs ${spanLabel(cmp)}'}';
+  final head = cats.isEmpty ? shops.replaceAll(RegExp(r' · $'), '') : '$shops$cats';
+  return '$head$find$acc · ${spanLabel(spec.range(now))}${cmp == null ? '' : ' vs ${spanLabel(cmp)}'}';
 }
 
 /// Spending grouped by calendar month, newest month first.
@@ -388,7 +586,7 @@ List<MonthGroup> byMonth(List<SpendItem> items) {
 /// CSV of the report's rows, one line per spending item.
 String reportCsv(ReportResult r) {
   String q(String s) => '"${s.replaceAll('"', '""')}"';
-  final b = StringBuffer('Period,Date,Account,Category,Description,Amount\n');
+  final b = StringBuffer('Period,Date,Account,Category,Merchant,Description,Amount\n');
   void add(PeriodResult p) {
     final label = spanLabel(p.span);
     for (final i in p.items.reversed) {
@@ -397,6 +595,7 @@ String reportCsv(ReportResult r) {
         ReportSpec._d(i.date),
         q(i.account),
         q(i.category),
+        q(i.merchant),
         q(i.description),
         i.amount.toStringAsFixed(2),
       ].join(','));
@@ -472,3 +671,181 @@ List<SavedReport> setReportPinned(List<SavedReport> list, ReportSpec spec, bool 
 
 List<SavedReport> removeSavedReport(List<SavedReport> list, ReportSpec spec) =>
     [for (final r in list) if (r.spec != spec) r];
+
+
+// ---------------------------------------------------------------------------
+// Pivot
+
+class PivotCell {
+  final List<SpendItem> items = [];
+  double sum = 0;
+  int get count => items.length;
+  double value(PivotValue v) => switch (v) {
+        PivotValue.sum => sum,
+        PivotValue.count => count.toDouble(),
+        PivotValue.average => count == 0 ? 0 : sum / count,
+      };
+  void add(SpendItem i) {
+    items.add(i);
+    sum += i.amount;
+  }
+}
+
+class PivotHeader {
+  const PivotHeader(this.key, this.label);
+  final String key;
+  final String label;
+}
+
+const pivotOtherKey = '\u0000other';
+const pivotTotalKey = '\u0000total';
+
+class PivotResult {
+  PivotResult({
+    required this.rowsField,
+    required this.colsField,
+    required this.value,
+    required this.rows,
+    required this.cols,
+    required this.cells,
+    required this.rowTotals,
+    required this.colTotals,
+    required this.total,
+  });
+
+  final PivotField rowsField;
+  final PivotField colsField;
+  final PivotValue value;
+  final List<PivotHeader> rows;
+
+  /// Empty when there is no column field.
+  final List<PivotHeader> cols;
+  final Map<String, Map<String, PivotCell>> cells;
+  final Map<String, PivotCell> rowTotals;
+  final Map<String, PivotCell> colTotals;
+  final PivotCell total;
+
+  PivotCell? cell(String row, String col) => cells[row]?[col];
+  double rowValue(String row) => rowTotals[row]?.value(value) ?? 0;
+}
+
+const _mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+PivotHeader _headerFor(SpendItem i, PivotField f) {
+  final d = i.date;
+  String two(int n) => n.toString().padLeft(2, '0');
+  switch (f) {
+    case PivotField.none:
+      return const PivotHeader(pivotTotalKey, 'Total');
+    case PivotField.category:
+      return PivotHeader(i.category, i.category);
+    case PivotField.merchant:
+      return PivotHeader(i.merchantKey, i.merchant);
+    case PivotField.account:
+      return PivotHeader(i.account, i.account);
+    case PivotField.month:
+      return PivotHeader('${d.year}-${two(d.month)}', '${_mon[d.month - 1]} ${d.year}');
+    case PivotField.week:
+      final m = DateTime(d.year, d.month, d.day - (d.weekday - 1));
+      return PivotHeader('${m.year}-${two(m.month)}-${two(m.day)}', '${m.day} ${_mon[m.month - 1]} ${m.year}');
+    case PivotField.day:
+      return PivotHeader('${d.year}-${two(d.month)}-${two(d.day)}', '${d.day} ${_mon[d.month - 1]} ${d.year}');
+  }
+}
+
+/// Groups [items] by [spec]'s rows and columns. Time fields run in date
+/// order; others run largest first. Past [maxCols] columns, the smallest go
+/// into one "Other" column. Rows are never cut.
+PivotResult runPivot(List<SpendItem> items, ReportSpec spec, {int maxCols = 12}) {
+  final rowsField = spec.pivotRows == PivotField.none ? PivotField.category : spec.pivotRows;
+  final colsField = spec.pivotCols == rowsField ? PivotField.none : spec.pivotCols;
+  final rowLabels = <String, String>{};
+  final colLabels = <String, String>{};
+  final rowTotals = <String, PivotCell>{};
+  final colTotals = <String, PivotCell>{};
+  final total = PivotCell();
+  for (final i in items) {
+    final r = _headerFor(i, rowsField);
+    rowLabels[r.key] = r.label;
+    (rowTotals[r.key] ??= PivotCell()).add(i);
+    total.add(i);
+    if (colsField != PivotField.none) {
+      final c = _headerFor(i, colsField);
+      colLabels[c.key] = c.label;
+      (colTotals[c.key] ??= PivotCell()).add(i);
+    }
+  }
+
+  List<String> order(Map<String, PivotCell> totals, PivotField f) {
+    final keys = totals.keys.toList();
+    if (isTimeField(f)) return keys..sort();
+    return keys
+      ..sort((a, b) {
+        final c = totals[b]!.sum.compareTo(totals[a]!.sum);
+        return c != 0 ? c : a.compareTo(b);
+      });
+  }
+
+  final rowKeys = order(rowTotals, rowsField);
+  var colKeys = colsField == PivotField.none ? <String>[] : order(colTotals, colsField);
+  Set<String> folded = {};
+  if (colKeys.length > maxCols) {
+    final keep = isTimeField(colsField)
+        ? colKeys.sublist(colKeys.length - (maxCols - 1)) // latest periods
+        : colKeys.take(maxCols - 1).toList();
+    folded = colKeys.where((k) => !keep.contains(k)).toSet();
+    final other = PivotCell();
+    for (final k in folded) {
+      for (final i in colTotals[k]!.items) {
+        other.add(i);
+      }
+    }
+    colTotals[pivotOtherKey] = other;
+    colLabels[pivotOtherKey] = isTimeField(colsField) ? 'Earlier' : 'Other';
+    colKeys = isTimeField(colsField) ? [pivotOtherKey, ...keep] : [...keep, pivotOtherKey];
+  }
+
+  final cells = <String, Map<String, PivotCell>>{};
+  if (colsField != PivotField.none) {
+    for (final i in items) {
+      final r = _headerFor(i, rowsField).key;
+      var c = _headerFor(i, colsField).key;
+      if (folded.contains(c)) c = pivotOtherKey;
+      ((cells[r] ??= {})[c] ??= PivotCell()).add(i);
+    }
+  }
+
+  return PivotResult(
+    rowsField: rowsField,
+    colsField: colsField,
+    value: spec.pivotValue,
+    rows: [for (final k in rowKeys) PivotHeader(k, rowLabels[k]!)],
+    cols: [for (final k in colKeys) PivotHeader(k, colLabels[k]!)],
+    cells: cells,
+    rowTotals: rowTotals,
+    colTotals: colTotals,
+    total: total,
+  );
+}
+
+/// The pivot as CSV: one row per pivot row, a column per pivot column, and
+/// a total. Amounts as plain numbers; counts as whole numbers.
+String pivotCsv(PivotResult p) {
+  String q(String s) => '"${s.replaceAll('"', '""')}"';
+  String n(PivotCell? c) {
+    final v = c?.value(p.value) ?? 0;
+    return p.value == PivotValue.count ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  }
+
+  final b = StringBuffer()
+    ..writeln([
+      q('${pivotFieldLabels[p.rowsField]} (${pivotValueLabels[p.value]})'),
+      for (final c in p.cols) q(c.label),
+      q('Total'),
+    ].join(','));
+  for (final r in p.rows) {
+    b.writeln([q(r.label), for (final c in p.cols) n(p.cell(r.key, c.key)), n(p.rowTotals[r.key])].join(','));
+  }
+  b.writeln([q('Total'), for (final c in p.cols) n(p.colTotals[c.key]), n(p.total)].join(','));
+  return b.toString();
+}

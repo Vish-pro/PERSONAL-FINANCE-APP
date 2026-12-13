@@ -5,6 +5,7 @@ import '../logic/report.dart';
 import 'app_data.dart';
 import 'charts.dart';
 import 'format.dart';
+import 'pivot_view.dart';
 import 'report_export.dart';
 import 'report_tables.dart';
 import 'spending_page.dart' show TxnTile;
@@ -22,6 +23,12 @@ class ReportsPage extends StatelessWidget {
     ('Where it went this year', Icons.donut_large, ReportSpec(preset: RangePreset.thisYear)),
     ('Last 3 months vs the 3 before', Icons.stacked_bar_chart,
         ReportSpec(preset: RangePreset.last3Months, compare: CompareMode.previous, grouping: Grouping.month)),
+    ('Where I spend most, by shop', Icons.storefront_outlined,
+        ReportSpec(preset: RangePreset.last3Months, pivotRows: PivotField.merchant)),
+    ('Shops by month (pivot)', Icons.table_chart_outlined,
+        ReportSpec(preset: RangePreset.last6Months, pivotRows: PivotField.merchant, pivotCols: PivotField.month)),
+    ('Categories by month (pivot)', Icons.grid_on,
+        ReportSpec(preset: RangePreset.last6Months, pivotRows: PivotField.category, pivotCols: PivotField.month)),
   ];
 
   @override
@@ -30,12 +37,13 @@ class ReportsPage extends StatelessWidget {
     final theme = Theme.of(context);
     final now = DateTime.now();
     final saved = d.savedReports;
+    final names = merchantNamesOf(d);
     final pinned = saved.where((r) => r.pinned).toList();
     final recent = saved.where((r) => !r.pinned).toList();
 
     Widget savedTile(SavedReport s) => ListTile(
           leading: Icon(s.pinned ? Icons.push_pin : Icons.history),
-          title: Text(reportTitle(s.spec, now), maxLines: 2, overflow: TextOverflow.ellipsis),
+          title: Text(reportTitle(s.spec, now, merchantNames: names), maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(s.pinned ? 'Pinned' : 'Opened ${shortDayFmt.format(s.usedAt)}'),
           onTap: () => openReport(context, s.spec),
           trailing: PopupMenuButton<String>(
@@ -96,6 +104,8 @@ class ReportsPage extends StatelessWidget {
   }
 }
 
+Map<String, String> merchantNamesOf(AppData d) => {for (final i in d.spend) i.merchantKey: i.merchant};
+
 void openReport(BuildContext context, ReportSpec spec) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReportPage(initial: spec)));
 
@@ -110,6 +120,7 @@ class ReportPage extends StatefulWidget {
 class _ReportPageState extends State<ReportPage> {
   late ReportSpec _spec = widget.initial;
   bool _line = false;
+  bool _pivotLine = false;
   bool _busy = false;
   int _showItems = 50;
   AppData? _data;
@@ -138,7 +149,8 @@ class _ReportPageState extends State<ReportPage> {
     final theme = Theme.of(context);
     final now = DateTime.now();
     final result = runReport(d.spend, _spec, now);
-    final title = reportTitle(_spec, now);
+    final pivot = runPivot(result.main.items, _spec);
+    final title = reportTitle(_spec, now, merchantNames: merchantNamesOf(d));
     final pinned = d.savedReports.any((r) => r.pinned && r.spec == _spec);
     final colors = [theme.colorScheme.primary, theme.colorScheme.primary.withValues(alpha: 0.35)];
     final o = result.other;
@@ -165,9 +177,10 @@ class _ReportPageState extends State<ReportPage> {
             icon: _busy
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.download),
-            onSelected: (v) => _export(v, result, title),
+            onSelected: (v) => _export(v, result, pivot, title),
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'pdf', child: ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('PDF (charts + tables)'))),
+              PopupMenuItem(value: 'pivot', child: ListTile(leading: Icon(Icons.grid_on), title: Text('CSV (pivot table)'))),
               PopupMenuItem(value: 'csv', child: ListTile(leading: Icon(Icons.table_view_outlined), title: Text('CSV (every entry)'))),
             ],
           ),
@@ -192,6 +205,32 @@ class _ReportPageState extends State<ReportPage> {
                 ),
               ] else
                 _Stat(label: 'Entries', value: '${result.main.items.length}'),
+            ]),
+          ),
+          SectionTitle('Pivot',
+              trailing: isTimeField(pivot.rowsField)
+                  ? SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                      segments: const [
+                        ButtonSegment(value: false, icon: Icon(Icons.bar_chart, size: 18)),
+                        ButtonSegment(value: true, icon: Icon(Icons.show_chart, size: 18)),
+                      ],
+                      selected: {_pivotLine},
+                      onSelectionChanged: (s) => setState(() => _pivotLine = s.first),
+                    )
+                  : null),
+          SectionCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _PivotControls(spec: _spec, onChanged: _set),
+              const SizedBox(height: 14),
+              if (pivot.rows.isEmpty)
+                const EmptyHint('No spending matches these filters.')
+              else ...[
+                PivotChart(pivot: pivot, line: _pivotLine),
+                const SizedBox(height: 14),
+                PivotTable(pivot: pivot),
+              ],
             ]),
           ),
           SectionTitle('Spending over time',
@@ -269,14 +308,16 @@ class _ReportPageState extends State<ReportPage> {
     );
   }
 
-  Future<void> _export(String kind, ReportResult result, String title) async {
+  Future<void> _export(String kind, ReportResult result, PivotResult pivot, String title) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
       final String? savedAt;
       if (kind == 'pdf') {
-        final bytes = await buildReportPdf(result, title, line: _line);
+        final bytes = await buildReportPdf(result, title, line: _line, pivot: pivot);
         savedAt = await deliverFile(reportFileName(title, 'pdf'), bytes, 'application/pdf');
+      } else if (kind == 'pivot') {
+        savedAt = await deliverFile(reportFileName('$title pivot', 'csv'), csvBytes(pivotCsv(pivot)), 'text/csv');
       } else {
         savedAt = await deliverFile(reportFileName(title, 'csv'), csvBytes(reportCsv(result)), 'text/csv');
       }
@@ -363,6 +404,34 @@ class _CollapsibleState extends State<_Collapsible> {
       ]);
 }
 
+/// Rows, columns and values of the pivot.
+class _PivotControls extends StatelessWidget {
+  const _PivotControls({required this.spec, required this.onChanged});
+  final ReportSpec spec;
+  final ValueChanged<ReportSpec> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget menu<T>(String label, T value, List<T> options, String Function(T) name, ValueChanged<T> pick) =>
+        PopupMenuButton<T>(
+          onSelected: pick,
+          itemBuilder: (_) => [
+            for (final o in options) CheckedPopupMenuItem(value: o, checked: o == value, child: Text(name(o))),
+          ],
+          child: Chip(label: Text('$label: ${name(value)}')),
+        );
+    final rowFields = PivotField.values.where((f) => f != PivotField.none).toList();
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      menu<PivotField>('Rows', spec.pivotRows == PivotField.none ? PivotField.category : spec.pivotRows, rowFields,
+          (f) => pivotFieldLabels[f]!, (f) => onChanged(spec.copyWith(pivotRows: f))),
+      menu<PivotField>('Columns', spec.pivotCols, PivotField.values, (f) => pivotFieldLabels[f]!,
+          (f) => onChanged(spec.copyWith(pivotCols: f))),
+      menu<PivotValue>('Show', spec.pivotValue, PivotValue.values, (v) => pivotValueLabels[v]!,
+          (v) => onChanged(spec.copyWith(pivotValue: v))),
+    ]);
+  }
+}
+
 /// The filter chips at the top of a report.
 class _Filters extends StatelessWidget {
   const _Filters({required this.spec, required this.data, required this.onChanged});
@@ -406,6 +475,23 @@ class _Filters extends StatelessWidget {
         },
       ),
       ActionChip(
+        avatar: const Icon(Icons.storefront_outlined, size: 18),
+        label: Text(spec.merchants.isEmpty
+            ? 'All shops'
+            : spec.merchants.length == 1
+                ? (_merchantNames[spec.merchants.first] ?? spec.merchants.first)
+                : '${spec.merchants.length} shops'),
+        onPressed: () async {
+          final s = await _pickMerchants(context);
+          if (s != null) onChanged(_copy(merchants: s));
+        },
+      ),
+      ActionChip(
+        avatar: const Icon(Icons.search, size: 18),
+        label: Text(spec.search.trim().isEmpty ? 'Search text' : '"${spec.search.trim()}"'),
+        onPressed: () => _editSearch(context),
+      ),
+      ActionChip(
         avatar: const Icon(Icons.account_balance_wallet_outlined, size: 18),
         label: Text(many(spec.accounts, 'All accounts', 'accounts')),
         onPressed: () async {
@@ -435,15 +521,106 @@ class _Filters extends StatelessWidget {
       };
 
   // copyWith can't clear a set to empty-by-null, so build directly.
-  ReportSpec _copy({Set<String>? categories, Set<String>? accounts}) => ReportSpec(
+  ReportSpec _copy({Set<String>? categories, Set<String>? accounts, Set<String>? merchants, String? search}) =>
+      ReportSpec(
         categories: categories ?? spec.categories,
         accounts: accounts ?? spec.accounts,
+        merchants: merchants ?? spec.merchants,
+        search: search ?? spec.search,
         preset: spec.preset,
         customRange: spec.customRange,
         compare: spec.compare,
         compareRange: spec.compareRange,
         grouping: spec.grouping,
+        pivotRows: spec.pivotRows,
+        pivotCols: spec.pivotCols,
+        pivotValue: spec.pivotValue,
       );
+
+  Map<String, String> get _merchantNames => merchantNamesOf(data);
+
+  Future<void> _editSearch(BuildContext context) async {
+    final ctl = TextEditingController(text: spec.search);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Search descriptions'),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'For example: swiggy, petrol, coffee'),
+          onSubmitted: (t) => Navigator.pop(ctx, t),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Clear')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (v != null) onChanged(_copy(search: v.trim()));
+  }
+
+  /// Searchable list of shops with what was spent at each, largest first.
+  Future<Set<String>?> _pickMerchants(BuildContext context) {
+    final totals = merchantTotals(data.spend);
+    return showModalBottomSheet<Set<String>>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final picked = {...spec.merchants};
+        var query = '';
+        return StatefulBuilder(builder: (ctx, setSheet) {
+          final q = query.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+          final shown = [
+            for (final m in totals)
+              if (q.isEmpty || m.key.contains(q) || picked.contains(m.key)) m,
+          ];
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * .8,
+              child: Column(children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(children: [
+                    Expanded(child: Text('Shops and payees', style: Theme.of(ctx).textTheme.titleMedium)),
+                    TextButton(onPressed: () => setSheet(picked.clear), child: const Text('All')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, picked), child: const Text('Done')),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: TextField(
+                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Find a shop'),
+                    onChanged: (t) => setSheet(() => query = t),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (ctx, i) {
+                      final m = shown[i];
+                      return CheckboxListTile(
+                        value: picked.contains(m.key),
+                        title: Text(m.name),
+                        subtitle: Text('${inr(m.total)} · ${m.count} ${m.count == 1 ? 'entry' : 'entries'} in all'),
+                        onChanged: (v) => setSheet(() => v == true ? picked.add(m.key) : picked.remove(m.key)),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(picked.isEmpty ? 'None ticked means all.' : '${picked.length} ticked',
+                      style: Theme.of(ctx).textTheme.bodySmall),
+                ),
+              ]),
+            ),
+          );
+        });
+      },
+    );
+  }
 
   Future<DateSpan?> _dates(BuildContext context, DateSpan? initial, String help) async {
     final r = await showDateRangePicker(

@@ -28,9 +28,21 @@ void main() {
     ]) {
       final r = runReport(items, spec, now);
       for (final line in [false, true]) {
-        final bytes = await buildReportPdf(r, reportTitle(spec, now), line: line);
+        final bytes = await buildReportPdf(r, reportTitle(spec, now), line: line, pivot: runPivot(r.main.items, spec));
         expect(String.fromCharCodes(bytes.take(4)), '%PDF');
       }
+    }
+  });
+
+  test('pdf with wide pivots', () async {
+    for (final spec in const [
+      ReportSpec(preset: RangePreset.last3Months, pivotRows: PivotField.merchant, pivotCols: PivotField.day),
+      ReportSpec(preset: RangePreset.last3Months, pivotRows: PivotField.week, pivotCols: PivotField.category, pivotValue: PivotValue.average),
+      ReportSpec(preset: RangePreset.last3Months, pivotRows: PivotField.account, pivotValue: PivotValue.count),
+    ]) {
+      final r = runReport(items, spec, now);
+      final bytes = await buildReportPdf(r, reportTitle(spec, now), pivot: runPivot(r.main.items, spec));
+      expect(String.fromCharCodes(bytes.take(4)), '%PDF');
     }
   });
 
