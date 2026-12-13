@@ -80,6 +80,31 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
+      // Spending: latest list, View all, reports.
+      await tester.tap(find.text('Spending').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Latest spending'), findsOneWidget);
+      await tester.tap(find.text('View all'));
+      await tester.pumpAndSettle();
+      expect(find.text('All spending'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Reports'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('This month vs last month'));
+      await tester.pumpAndSettle();
+      expect(find.text('Spending over time'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byIcon(Icons.show_chart));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (var i = 0; i < 3; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      expect(data.savedReports, isNotEmpty);
+
       await tester.tap(find.text('Card').last);
       await tester.pumpAndSettle();
       expect(find.textContaining('close to 30%'), findsOneWidget); // 5600/20000 = 28%

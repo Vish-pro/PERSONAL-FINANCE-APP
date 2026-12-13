@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/db.dart';
 import '../logic/finance.dart';
+import 'all_spending_page.dart';
 import 'app_data.dart';
 import 'format.dart';
+import 'report_page.dart';
 import 'widgets.dart';
 
 class SpendingPage extends StatefulWidget {
@@ -33,6 +35,7 @@ class _SpendingPageState extends State<SpendingPage> {
     final total = spend.values.fold(0.0, (s, v) => s + v);
     final totalBudget =
         d.budgets.values.fold(0.0, (s, m) => s + budgetFor(m, _period));
+    final latest = d.latestSpending(10);
     final txns = d.txns.where((t) => _period.contains(t.date)).toList().reversed.toList();
 
     return ListView(
@@ -99,6 +102,36 @@ class _SpendingPageState extends State<SpendingPage> {
             ],
           ]),
         ),
+        SectionTitle('Latest spending',
+            trailing: TextButton(
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute<void>(builder: (_) => const AllSpendingPage())),
+              child: const Text('View all'),
+            )),
+        if (latest.isEmpty)
+          const SectionCard(child: EmptyHint('No spending yet.'))
+        else
+          SectionCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(children: [for (final t in latest) TxnTile(txn: t)]),
+          ),
+        const SizedBox(height: 12),
+        SectionCard(
+          onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => const ReportsPage())),
+          child: Row(children: [
+            Icon(Icons.insights, color: theme.colorScheme.primary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Make a report', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                Text('Any categories, accounts and dates, compared with any period. Download as PDF or CSV.',
+                    style: theme.textTheme.bodySmall),
+              ]),
+            ),
+            const Icon(Icons.chevron_right),
+          ]),
+        ),
         SectionTitle('By category',
             trailing: TextButton.icon(
               onPressed: () => _editBudgets(context, d),
@@ -120,7 +153,7 @@ class _SpendingPageState extends State<SpendingPage> {
                 ),
             ]),
           ),
-        SectionTitle('Transactions', trailing: Text('${txns.length}', style: theme.textTheme.bodySmall)),
+        SectionTitle('All entries in this period', trailing: Text('${txns.length}', style: theme.textTheme.bodySmall)),
         if (txns.isEmpty)
           const SectionCard(child: EmptyHint('Nothing recorded in this period.'))
         else

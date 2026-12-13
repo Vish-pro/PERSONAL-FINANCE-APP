@@ -7,6 +7,7 @@ import '../auth/google_auth.dart';
 import '../data/db.dart';
 import '../data/sync.dart';
 import '../logic/finance.dart';
+import '../logic/report.dart';
 
 /// Holds the latest database contents and the derived figures every screen
 /// uses, recomputed when the underlying tables change.
@@ -49,6 +50,9 @@ class AppData extends ChangeNotifier {
   List<String> bankAccounts = const [];
   String? cardAccount;
 
+  /// Spending rows, newest first.
+  List<SpendItem> spend = const [];
+
   void _derive() {
     final configuredCard = settings[SettingKey.cardAccount];
     movements = [
@@ -60,6 +64,18 @@ class AppData extends ChangeNotifier {
           debit: t.debit,
           credit: t.credit,
           balanceAfter: t.balanceAfter,
+        ),
+    ];
+    spend = [
+      for (final t in txns.reversed)
+        ?toSpendItem(
+          date: t.date,
+          account: t.account,
+          category: t.category,
+          description: t.description,
+          debit: t.debit,
+          credit: t.credit,
+          ref: t,
         ),
     ];
     final accounts = <String>{for (final t in txns) t.account}.toList()..sort();
@@ -92,6 +108,27 @@ class AppData extends ChangeNotifier {
     }
     return seen.toList();
   }
+
+  /// The latest expenses (debits only), newest first.
+  List<Txn> latestSpending(int n) => [
+        for (final i in spend)
+          if (i.amount > 0 && i.ref is Txn) i.ref! as Txn,
+      ].take(n).toList();
+
+  static const _savedReportsKey = 'saved_reports';
+
+  List<SavedReport> get savedReports => decodeSavedReports(settings[_savedReportsKey]);
+
+  Future<void> _saveReports(List<SavedReport> list) =>
+      db.setSetting(_savedReportsKey, encodeSavedReports(list));
+
+  Future<void> recordReport(ReportSpec spec) =>
+      _saveReports(recordReportUse(savedReports, spec, DateTime.now()));
+
+  Future<void> pinReport(ReportSpec spec, bool pinned) =>
+      _saveReports(setReportPinned(savedReports, spec, pinned, DateTime.now()));
+
+  Future<void> forgetReport(ReportSpec spec) => _saveReports(removeSavedReport(savedReports, spec));
 
   int get pendingCount => txns.where((t) => !t.synced).length;
 
