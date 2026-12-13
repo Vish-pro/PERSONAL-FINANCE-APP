@@ -43,6 +43,21 @@ android {
         versionName = flutter.versionName
     }
 
+    // Two builds from one codebase: "personal" (Vishwa's, as before) and
+    // "share" (for friends; installs beside it, makes its own sheet).
+    flavorDimensions += "edition"
+    productFlavors {
+        create("personal") {
+            dimension = "edition"
+            resValue("string", "app_name", "Money")
+        }
+        create("share") {
+            dimension = "edition"
+            applicationIdSuffix = ".share"
+            resValue("string", "app_name", "Money Tracker")
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {

@@ -119,6 +119,19 @@ class SheetTxn {
         row: row,
       );
 
+  SheetTxn withText({required String description, double? balanceAfter, required String source}) => SheetTxn(
+        date: date,
+        account: account,
+        description: description,
+        category: category,
+        debit: debit,
+        credit: credit,
+        balanceAfter: balanceAfter,
+        source: source,
+        inferred: inferred,
+        row: row,
+      );
+
   String get base => baseKey(
         date: date,
         account: account,

@@ -9,7 +9,10 @@ import '../data/sync.dart';
 import '../logic/finance.dart';
 import '../logic/report.dart';
 import '../logic/rules.dart';
+import '../config.dart';
 import '../data/sheet_parse.dart' show baseKey;
+import '../data/tracker_sheet.dart' show starterRulesRows;
+import '../logic/statement.dart';
 
 /// Holds the latest database contents and the derived figures every screen
 /// uses, recomputed when the underlying tables change.
@@ -140,11 +143,87 @@ class AppData extends ChangeNotifier {
   /// Category rules from the sheet's Rules tab plus those set in the app.
   Categoriser get categoriser {
     final raw = settings[SettingKey.categoryRules];
-    if (raw != _rulesRaw) {
+    if (raw != _rulesRaw || _categoriser.isEmpty) {
       _rulesRaw = raw;
-      _categoriser = Categoriser(decodeRules(raw));
+      final rules = decodeRules(raw);
+      // The shared build starts with the starter rules until its sheet is read.
+      _categoriser = Categoriser(
+          rules.isEmpty && AppConfig.isShare ? parseRules(starterRulesRows()) : rules);
     }
     return _categoriser;
+  }
+
+  /// Everything in the app, as the statement import's duplicate check sees it.
+  List<KnownTxn> get knownTxns => [
+        for (final t in txns)
+          KnownTxn(
+            id: t.id,
+            date: t.date,
+            account: t.account,
+            description: t.description,
+            debit: t.debit,
+            credit: t.credit,
+            source: t.source,
+          ),
+      ];
+
+  /// Adds the ticked statement lines to [account]. Lines that replace a
+  /// PDF-imported line (an Excel copy of the same statement) update it.
+  /// Returns how many were added and updated.
+  Future<({int added, int updated})> importStatement(
+    List<ImportCandidate> lines, {
+    required String account,
+    required String? bank,
+    required StatementFormat format,
+  }) async {
+    var added = 0, updated = 0;
+    final now = DateTime.now();
+    final fixes = <StatementFix>[];
+    await db.transaction(() async {
+      for (final c in lines) {
+        final e = c.entry;
+        final source = sourceLabel(bank: bank, format: format, ref: e.ref);
+        final old = c.replaces;
+        if (old != null) {
+          final t = txns.where((x) => x.id == old.id).firstOrNull;
+          if (t == null || (t.description == e.description && t.balanceAfter == e.balance)) continue;
+          if (!t.synced) {
+            await db.updateTxnText(t.id, description: e.description, balanceAfter: e.balance, source: source);
+          } else {
+            fixes.add(StatementFix(
+              base: baseKey(date: t.date, account: t.account, debit: t.debit, credit: t.credit, description: t.description),
+              description: e.description,
+              balanceAfter: e.balance,
+              source: source,
+            ));
+            await db.updateTxnText(t.id, description: e.description, balanceAfter: e.balance, source: source);
+          }
+          updated++;
+          continue;
+        }
+        if (!c.selected) continue;
+        final category = suggestCategory(e.description, debit: e.debit, credit: e.credit) ?? uncategorized;
+        await db.addLocalTxn(TxnsCompanion.insert(
+          date: e.date,
+          account: account,
+          description: Value(e.description),
+          category: Value(category),
+          debit: Value(e.debit),
+          credit: Value(e.credit),
+          balanceAfter: Value(e.balance),
+          source: Value(source),
+          seq: now.millisecondsSinceEpoch + added,
+          dedupeKey: 'import:${now.microsecondsSinceEpoch}:$added',
+        ));
+        added++;
+      }
+    });
+    if (fixes.isNotEmpty) {
+      final queued = decodeFixes(await db.getSetting(SettingKey.statementFixes));
+      await db.setSetting(SettingKey.statementFixes, encodeFixes([...queued, ...fixes]));
+    }
+    if (added > 0 || updated > 0) unawaited(sync.sync());
+    return (added: added, updated: updated);
   }
 
   String? suggestCategory(String description, {required double debit, required double credit}) =>

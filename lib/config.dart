@@ -14,9 +14,27 @@ abstract final class AppConfig {
   static const String googleDesktopClientSecret =
       String.fromEnvironment('GOOGLE_DESKTOP_CLIENT_SECRET');
 
-  static const List<String> sheetsScopes = <String>[
-    'https://www.googleapis.com/auth/spreadsheets',
-  ];
+  /// Which build this is: `personal` (Vishwa's, sheet chosen in Settings,
+  /// fed by the mail update) or `share` (for friends: signs in with Google
+  /// and makes its own tracker sheet in their Drive, nothing to fill in).
+  static const String edition = String.fromEnvironment('APP_EDITION', defaultValue: 'personal');
+  static const bool isShare = edition == 'share';
+
+  static const String appName = isShare ? 'Money Tracker' : 'Money';
+
+  /// The shared build only asks for files it makes itself (`drive.file`),
+  /// so it can't see anything else in the person's Drive.
+  static const List<String> sheetsScopes = isShare
+      ? <String>['https://www.googleapis.com/auth/drive.file']
+      : <String>['https://www.googleapis.com/auth/spreadsheets'];
+
+  /// Local database and saved sign-in are kept apart per build, so both can
+  /// sit on one Windows PC without sharing a Google account.
+  static const String dbName = isShare ? 'finance_share' : 'finance';
+  static const String storagePrefix = isShare ? 'share_' : '';
+
+  /// Name of the sheet the shared build makes.
+  static const String trackerTitle = 'Personal Finance Tracker';
 }
 
 /// Tab and range names in the tracker sheet.

@@ -4,7 +4,8 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finance_app/auth/google_auth.dart';
 import 'package:finance_app/data/db.dart';
-import 'package:finance_app/data/sheet_parse.dart' show baseKey;
+import 'package:finance_app/data/sheet_parse.dart' show baseKey, parseSheetDate;
+import 'package:finance_app/logic/statement.dart' show StatementFix, encodeFixes, decodeFixes;
 import 'package:finance_app/data/sync.dart';
 import 'package:finance_app/logic/rules.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -267,5 +268,19 @@ void main() {
       expect(sync.message, isNull);
       expect(r, isNotNull);
     });
+  });
+
+  test('a fuller Excel narration rewrites a PDF-imported row in the sheet', () async {
+    final base = baseKey(
+        date: parseSheetDate(46002)!, account: 'Test Card ••0002', debit: 400, credit: 0, description: 'Movie');
+    await db.setSetting(SettingKey.statementFixes,
+        encodeFixes([StatementFix(base: base, description: 'UPI · TEST CINEMA (movie)', balanceAfter: 99, source: 'statement (Excel)')]));
+    await sync.sync();
+    expect(sheet.cellWrites['Transactions!C5'], 'UPI · TEST CINEMA (movie)');
+    expect(sheet.cellWrites['Transactions!G5'], 99);
+    expect(sheet.cellWrites['Transactions!H5'], 'statement (Excel)');
+    expect(decodeFixes(await db.getSetting(SettingKey.statementFixes)), isEmpty);
+    final row = (await all()).firstWhere((t) => t.debit == 400);
+    expect(row.description, 'UPI · TEST CINEMA (movie)');
   });
 }

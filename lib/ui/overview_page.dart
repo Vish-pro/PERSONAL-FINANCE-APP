@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../config.dart';
 import '../logic/finance.dart';
 import 'app_data.dart';
 import 'format.dart';
+import 'import_page.dart';
+import 'settings_page.dart';
 import 'widgets.dart';
 
 class OverviewPage extends StatelessWidget {
@@ -38,45 +41,61 @@ class OverviewPage extends StatelessWidget {
               end: Alignment.bottomRight,
             ),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('In your bank accounts',
-                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onPrimary.withValues(alpha: 0.85))),
-            const SizedBox(height: 6),
-            Text(inr(d.totalBank, paise: true),
-                style: theme.textTheme.headlineMedium
-                    ?.copyWith(color: scheme.onPrimary, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 14),
-            Wrap(spacing: 10, runSpacing: 8, children: [
-              _Pill(
-                icon: Icons.shopping_cart_outlined,
-                text: monthBudget > 0
-                    ? 'Spent ${inr(monthSpend)} of ${inr(monthBudget)} this month'
-                    : 'Spent ${inr(monthSpend)} this month',
-                onTap: () => onOpen(1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'In your bank accounts',
+                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onPrimary.withValues(alpha: 0.85)),
               ),
-              if (activeLoans.isNotEmpty)
-                _Pill(icon: Icons.event_repeat, text: 'EMIs left ${inr(emiLeft)}', onTap: () => onOpen(3)),
-            ]),
-          ]),
+              const SizedBox(height: 6),
+              Text(
+                inr(d.totalBank, paise: true),
+                style: theme.textTheme.headlineMedium?.copyWith(color: scheme.onPrimary, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  _Pill(
+                    icon: Icons.shopping_cart_outlined,
+                    text: monthBudget > 0
+                        ? 'Spent ${inr(monthSpend)} of ${inr(monthBudget)} this month'
+                        : 'Spent ${inr(monthSpend)} this month',
+                    onTap: () => onOpen(1),
+                  ),
+                  if (activeLoans.isNotEmpty)
+                    _Pill(icon: Icons.event_repeat, text: 'EMIs left ${inr(emiLeft)}', onTap: () => onOpen(3)),
+                ],
+              ),
+            ],
+          ),
         ),
         SectionTitle('Accounts', trailing: Text('last 30 days', style: theme.textTheme.bodySmall)),
         if (d.bankAccounts.isEmpty)
-          const SectionCard(child: EmptyHint('No transactions yet. Sync with your sheet or add an entry.'))
+          const _GetStarted()
         else
-          ...d.bankAccounts.map((a) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _AccountCard(account: a),
-              )),
+          ...d.bankAccounts.map(
+            (a) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _AccountCard(account: a),
+            ),
+          ),
         const SectionTitle('Credit card'),
         SectionCard(
           onTap: () => onOpen(2),
           child: limit == null
-              ? Row(children: [
-                  const Icon(Icons.credit_card),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text('Used ${inr(d.cardUsed)}. Add your credit limit to see how close you are to 30%.')),
-                  const Icon(Icons.chevron_right),
-                ])
+              ? Row(
+                  children: [
+                    const Icon(Icons.credit_card),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text('Used ${inr(d.cardUsed)}. Add your credit limit to see how close you are to 30%.'),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                )
               : _CardSummary(used: d.cardUsed, limit: limit, warnPct: d.cardWarnPct, dueDay: d.cardDueDay),
         ),
       ],
@@ -101,16 +120,21 @@ class _Pill extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 16, color: on),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(text,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: on),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: on, fontWeight: FontWeight.w600, fontSize: 13)),
-            ),
-          ]),
+                  style: TextStyle(color: on, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -132,29 +156,47 @@ class _AccountCard extends StatelessWidget {
     final change = known.length >= 2 ? known.last - known.first : null;
     final style = categoryStyle(account);
     return SectionCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          CategoryAvatar(icon: Icons.account_balance, color: style.color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(account, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-              Text(latest == null ? 'No balance yet' : 'as of ${dayFmt.format(latest.asOf)}',
-                  style: theme.textTheme.bodySmall),
-            ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CategoryAvatar(icon: Icons.account_balance, color: style.color),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(account, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                    Text(
+                      latest == null ? 'No balance yet' : 'as of ${dayFmt.format(latest.asOf)}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    latest == null ? '—' : inr(latest.balance, paise: true),
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  if (change != null && change.abs() >= 1)
+                    Text(
+                      '${change > 0 ? '+' : '−'}${inr(change.abs())} in 30 days',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: change > 0 ? const Color(0xFF2E9E6A) : theme.colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(latest == null ? '—' : inr(latest.balance, paise: true),
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-            if (change != null && change.abs() >= 1)
-              Text('${change > 0 ? '+' : '−'}${inr(change.abs())} in 30 days',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: change > 0 ? const Color(0xFF2E9E6A) : theme.colorScheme.error)),
-          ]),
-        ]),
-        const SizedBox(height: 12),
-        Sparkline(values: series.map((p) => p.balance).toList(), color: style.color),
-      ]),
+          const SizedBox(height: 12),
+          Sparkline(values: series.map((p) => p.balance).toList(), color: style.color),
+        ],
+      ),
     );
   }
 }
@@ -173,27 +215,89 @@ class _CardSummary extends StatelessWidget {
     final color = levelColor(level);
     final due = nextDueDate(DateTime.now(), dueDay);
     final days = due.difference(dayOf(DateTime.now())).inDays;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Expanded(
-          child: Text('${inr(used)} of ${inr(limit)}',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${inr(used)} of ${inr(limit)}',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            Text(
+              pct(used / limit * 100),
+              style: TextStyle(color: color, fontWeight: FontWeight.w800),
+            ),
+          ],
         ),
-        Text(pct(used / limit * 100), style: TextStyle(color: color, fontWeight: FontWeight.w800)),
-      ]),
-      const SizedBox(height: 10),
-      ProgressLine(value: used / limit, color: color, marker: warnPct / 100),
-      const SizedBox(height: 8),
-      Text(
-        'Due ${shortDayFmt.format(due)} (${days == 0 ? 'today' : 'in $days days'})',
-        style: theme.textTheme.bodySmall,
-      ),
-    ]);
+        const SizedBox(height: 10),
+        ProgressLine(value: used / limit, color: color, marker: warnPct / 100),
+        const SizedBox(height: 8),
+        Text(
+          'Due ${shortDayFmt.format(due)} (${days == 0 ? 'today' : 'in $days days'})',
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
+    );
   }
 }
 
 Color levelColor(CardLevel l) => switch (l) {
-      CardLevel.ok => const Color(0xFF2E9E6A),
-      CardLevel.near => const Color(0xFFE59A1C),
-      CardLevel.over => const Color(0xFFD64545),
-    };
+  CardLevel.ok => const Color(0xFF2E9E6A),
+  CardLevel.near => const Color(0xFFE59A1C),
+  CardLevel.over => const Color(0xFFD64545),
+};
+
+/// Shown while there are no transactions: sign in, import a statement, or
+/// add an entry by hand.
+class _GetStarted extends StatelessWidget {
+  const _GetStarted();
+
+  @override
+  Widget build(BuildContext context) {
+    final d = AppScope.of(context);
+    final theme = Theme.of(context);
+    return SectionCard(
+      child: ListenableBuilder(
+        listenable: d.auth,
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              AppConfig.isShare
+                  ? (d.auth.signedIn
+                        ? 'You\'re signed in. Your entries are kept in a sheet called '
+                              '"${AppConfig.trackerTitle}" in your Google Drive. Import a bank statement to fill it in.'
+                        : 'Sign in with your Google account to start. The app keeps your entries in a sheet '
+                              'it makes in your own Google Drive.')
+                  : 'No transactions yet. Sync with your sheet, import a statement or add an entry.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (AppConfig.isShare && !d.auth.signedIn)
+                  FilledButton.icon(
+                    icon: const Icon(Icons.login),
+                    label: const Text('Sign in with Google'),
+                    onPressed: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage())),
+                  ),
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('Import a statement'),
+                  onPressed: () =>
+                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ImportPage())),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -68,15 +68,21 @@ jobs:
             echo "keyAlias=$KEY_ALIAS"
             echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
           } > android/key.properties
-      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
+      # Vishwa's build keeps the money-android.apk name and app ID.
+      - run: flutter build apk --release --flavor personal --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
+      - run: mv build/app/outputs/flutter-apk/app-personal-release.apk money-android.apk
+      # The build to share: own app ID, makes its own sheet, nothing to set up.
+      - run: flutter build apk --release --flavor share --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json --dart-define=APP_EDITION=share
+      - run: mv build/app/outputs/flutter-apk/app-share-release.apk money-tracker-android.apk
       - name: Clean up secrets
         if: always()
         run: rm -f android/key.properties dart_defines.json "$RUNNER_TEMP/release.jks"
-      - run: mv build/app/outputs/flutter-apk/app-release.apk money-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: money-android
-          path: money-android.apk
+          path: |
+            money-android.apk
+            money-tracker-android.apk
           retention-days: 30
 
   windows:
@@ -100,17 +106,23 @@ jobs:
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: python tool/write_dart_defines.py dart_defines.json
       - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
+      - name: Zip the app folder
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath money-windows.zip
+      - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json --dart-define=APP_EDITION=share
+      - name: Zip the shared build
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath money-tracker-windows.zip
       - name: Clean up secrets
         if: always()
         shell: bash
         run: rm -f dart_defines.json
-      - name: Zip the app folder
-        shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath money-windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: money-windows
-          path: money-windows.zip
+          path: |
+            money-windows.zip
+            money-tracker-windows.zip
           retention-days: 30
 
   release:
@@ -135,10 +147,11 @@ jobs:
           else
             TAG="v$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)"
           fi
+          FILES="money-android.apk money-windows.zip money-tracker-android.apk money-tracker-windows.zip"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" money-android.apk money-windows.zip --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" $FILES --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" money-android.apk money-windows.zip --repo "$GITHUB_REPOSITORY" \
+            gh release create "$TAG" $FILES --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "Money $TAG" --latest \
-              --notes "Android: download money-android.apk and open it to install. Windows: unzip money-windows.zip and run finance_app.exe."
+              --notes "Money (personal): money-android.apk and money-windows.zip. Money Tracker (to share; makes its own sheet in your Google Drive): money-tracker-android.apk and money-tracker-windows.zip. Android: open the APK to install. Windows: unzip and run finance_app.exe."
           fi

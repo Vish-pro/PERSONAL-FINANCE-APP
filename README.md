@@ -2,6 +2,19 @@
 
 **Download the newest build:** [Android APK](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-android.apk) · [Windows zip](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-windows.zip). Every push to `main` refreshes these.
 
+**Money Tracker, the build to share:** [Android APK](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-tracker-android.apk) · [Windows zip](https://github.com/Vish-pro/PERSONAL-FINANCE-APP/releases/latest/download/money-tracker-windows.zip). Install, sign in with Google, done: it makes its own "Personal Finance Tracker" sheet in that person's Drive and fills it from bank statements they import.
+
+### Two builds
+
+| | Money (`personal`) | Money Tracker (`share`) |
+|---|---|---|
+| Android app ID | `space.vishwa.finance_app` | `space.vishwa.finance_app.share` (installs beside the other) |
+| Sheet | ID set in Settings (or `SHEET_ID`) | Made in the user's own Drive on first sign-in, with Transactions, Rules (13 starter keyword rules), Credit Card and EMI tabs |
+| Google scope | `spreadsheets` | `drive.file`: only files the app made itself |
+| Settings | Client and sheet ID can be changed | Nothing to fill in |
+
+Both are the same code; `--dart-define=APP_EDITION=share` (and the Android `share` flavor) picks the second. The database and saved sign-in are kept apart, so both can sit on one Windows PC. To let Money Tracker find its sheet again after a reinstall, turn on the **Google Drive API** in the Cloud project; without it the app still works but makes a new sheet after a reinstall.
+
 One Flutter codebase. GitHub Actions builds an Android APK and a Windows app on every push to `main`.
 
 **Screens**
@@ -16,6 +29,9 @@ One Flutter codebase. GitHub Actions builds an Android APK and a Windows app on 
 - **Card:** limit, used, available, due date, and a warning from 25% that turns red at 30% of the limit (the line is adjustable).
 - **EMIs:** each loan's EMI, EMIs paid, amount paid and amount left.
 - **Add entry:** money in or out, offline; the category is suggested from the rules as you type; synced to the sheet when possible.
+- **Import a statement** (Settings, or the Overview while empty): pick an Excel (.xls, .xlsx), CSV or PDF statement. It's read on the device. HDFC and SBI layouts are recognised, other banks by their column names, and anything else by picking the columns yourself. Locked PDFs ask for the password every time; it's never saved. Scanned (image-only) PDFs can't be read.
+  - Narrations are cleaned to the same "UPI · NAME (note)" form the mail update writes, categorised from the Rules tab, and the UPI or bank reference goes in the Source column.
+  - **Duplicates:** a matching reference is a duplicate; otherwise the same account, day, amount, direction and payee. Each existing entry matches once, so two real ₹20 teas on one day are both kept. Overlapping statements, and PDF and Excel copies of one statement, dedupe against each other; when Excel matches a line that came from a PDF, the Excel narration (complete, not cut at line ends) replaces it. The same amount a day apart, or on the same day with another payee, is shown as "check" and left unticked. You get "X new, Y skipped as duplicates" at the end.
 
 ## How data works
 
@@ -50,7 +66,7 @@ A client entered in Settings replaces the built-in one; **Use built-in** in that
 
 One Desktop client serves Android and Windows. Sign-in opens the browser, Google redirects to `127.0.0.1` on the device, and the app keeps the refresh token in the OS secure store. It doesn't depend on the APK's signing key, so there's no SHA-1 to register. Google treats Desktop client secrets as non-confidential, but they still stay out of this repo.
 
-**Before a public launch:** the `spreadsheets` scope is *sensitive*, so more than 100 users needs Google's app verification. Switching to `drive.file` (access only to sheets the app creates or the user picks) is non-sensitive and avoids that. A store release should also use an Android OAuth client with a fixed signing key (step 2).
+**Before a public launch:** the `spreadsheets` scope is *sensitive*, so more than 100 users needs Google's app verification. Money Tracker already uses `drive.file` (access only to sheets the app creates), which is non-sensitive. While the consent screen is in *Testing*, add each person's Gmail under **Audience → Test users**. A store release should also use an Android OAuth client with a fixed signing key (step 2).
 
 ### 2. Android signing key (optional for now)
 
@@ -91,7 +107,12 @@ flutter pub get
 dart run build_runner build --delete-conflicting-outputs   # after changing lib/data/db.dart
 flutter analyze && flutter test
 flutter run -d windows --dart-define-from-file=dart_defines.json
+flutter run -d android --flavor personal --dart-define-from-file=dart_defines.json
+# the build to share:
+flutter run -d android --flavor share --dart-define-from-file=dart_defines.json --dart-define=APP_EDITION=share
 ```
+
+Android needs `--flavor personal` or `--flavor share`.
 
 `dart_defines.json` (git-ignored) holds the same keys as the secrets above, for example `{"GOOGLE_DESKTOP_CLIENT_ID": "...", "GOOGLE_DESKTOP_CLIENT_SECRET": "..."}`.
 
@@ -106,6 +127,11 @@ lib/
   data/db.dart           SQLite schema and queries (drift)
   data/sheet_parse.dart  sheet cell parsing, dedupe keys
   data/sync.dart         pull / push / dedupe
+  data/tracker_sheet.dart  makes the shared build's sheet in the user's Drive
+  import/table_reader.dart xlsx, xls, CSV and HTML-table readers (no extra packages)
+  import/pdf_reader.dart   PDF text on the device (pdfrx), password asked each time
+  import/pdf_table.dart    rebuilds a statement table from PDF word positions
+  logic/statement.dart     statement columns, narration clean-up, duplicate check
   logic/finance.dart     balances, periods, budgets, card levels
   ui/                    screens
 test/                    unit, sync (fake Sheets API) and widget tests

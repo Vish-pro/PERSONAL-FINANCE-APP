@@ -99,9 +99,9 @@ abstract class GoogleAuth extends ChangeNotifier {
 class _BrowserAuth extends GoogleAuth {
   _BrowserAuth() : super.base();
 
-  static const _credsKey = 'google_credentials';
-  static const _idKey = 'google_client_id';
-  static const _secretKey = 'google_client_secret';
+  static const _credsKey = '${AppConfig.storagePrefix}google_credentials';
+  static const _idKey = '${AppConfig.storagePrefix}google_client_id';
+  static const _secretKey = '${AppConfig.storagePrefix}google_client_secret';
 
   final FlutterSecureStorage _store = const FlutterSecureStorage();
   gauth.AccessCredentials? _creds;
@@ -190,7 +190,7 @@ class _BrowserAuth extends GoogleAuth {
     await _store.write(key: _credsKey, value: jsonEncode(c.toJson()));
   }
 
-  static const _pendingKey = 'google_pending_sign_in';
+  static const _pendingKey = '${AppConfig.storagePrefix}google_pending_sign_in';
   PendingSignIn? _pending;
   Completer<String>? _waiting;
 

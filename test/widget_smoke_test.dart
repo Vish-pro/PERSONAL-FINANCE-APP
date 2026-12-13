@@ -4,6 +4,8 @@ import 'package:finance_app/auth/google_auth.dart';
 import 'package:finance_app/data/db.dart';
 import 'package:finance_app/main.dart';
 import 'package:finance_app/ui/app_data.dart';
+import 'package:finance_app/ui/import_page.dart';
+import 'dart:io';
 import 'package:finance_app/ui/pivot_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -158,4 +160,42 @@ void main() {
       await tester.runAsync(() => data.db.close());
     });
   }
+
+  testWidgets('importing a statement adds new lines and skips ones already in', (tester) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = (await tester.runAsync(_sampleData))!;
+    final bytes = File('test/fixtures/statements/hdfc_sample.csv').readAsBytesSync();
+    // One line of the made-up statement is already in the app, as the mail update would add it.
+    await tester.runAsync(() => data.db.into(data.db.txns).insert(TxnsCompanion.insert(
+          date: DateTime(2026, 4, 1),
+          account: 'HDFC 0000',
+          description: const Value('UPI · TEST CAFE'),
+          category: const Value('Food & dining'),
+          debit: const Value(250),
+          seq: 99,
+          synced: const Value(true),
+          dedupeKey: 'mail1',
+        )));
+    await tester.pumpWidget(MaterialApp(
+      home: AppScope(data: data, child: ImportPage(pick: () async => (name: 'statement.csv', bytes: bytes))),
+    ));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose file'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(find.text('6 new · 1 already in the app'), findsOneWidget);
+    await tester.tap(find.text('Add 6 entries'));
+    for (var i = 0; i < 20 && find.byType(SnackBar).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(find.text('6 new, 1 skipped as duplicates.'), findsOneWidget);
+    final pending = await tester.runAsync(data.db.pendingTxns);
+    expect(pending, hasLength(6));
+    expect(pending!.every((t) => t.account == 'HDFC 0000' && t.source.contains('HDFC statement (Excel)')), isTrue);
+    await tester.runAsync(() async => data.db.close());
+  });
 }

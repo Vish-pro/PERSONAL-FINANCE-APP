@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../config.dart';
+
 part 'db.g.dart';
 
 /// Every transaction: rows pulled from the sheet (`synced = true`) and
@@ -77,11 +79,14 @@ abstract final class SettingKey {
 
   /// Categories changed in the app that still have to reach the sheet (JSON).
   static const categoryChanges = 'category_changes';
+
+  /// Sheet rows to rewrite with a fuller statement narration (JSON).
+  static const statementFixes = 'statement_fixes';
 }
 
 @DriftDatabase(tables: [Txns, Loans, Budgets, Settings])
 class AppDb extends _$AppDb {
-  AppDb([QueryExecutor? e]) : super(e ?? driftDatabase(name: 'finance'));
+  AppDb([QueryExecutor? e]) : super(e ?? driftDatabase(name: AppConfig.dbName));
 
   @override
   int get schemaVersion => 1;
@@ -115,6 +120,13 @@ class AppDb extends _$AppDb {
 
   Future<void> setCategory(Iterable<int> ids, String category) =>
       (update(txns)..where((t) => t.id.isIn(ids))).write(TxnsCompanion(category: Value(category)));
+
+  Future<void> updateTxnText(int id, {required String description, double? balanceAfter, required String source}) =>
+      (update(txns)..where((t) => t.id.equals(id))).write(TxnsCompanion(
+        description: Value(description),
+        balanceAfter: balanceAfter == null ? const Value.absent() : Value(balanceAfter),
+        source: Value(source),
+      ));
 
   Future<void> deletePending(int id) =>
       (delete(txns)..where((t) => t.id.equals(id) & t.synced.equals(false))).go();

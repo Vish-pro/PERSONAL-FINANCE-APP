@@ -8,6 +8,8 @@ import '../config.dart';
 import '../logic/rules.dart';
 import 'db.dart';
 import 'sheet_parse.dart';
+import 'tracker_sheet.dart';
+import '../logic/statement.dart' show decodeFixes, encodeFixes;
 
 enum SyncState { idle, running, ok, error, signedOut, noSheet }
 
@@ -52,8 +54,8 @@ class SyncService extends ChangeNotifier {
 
   Future<SyncResult?> sync({bool interactive = false}) async {
     if (busy) return null;
-    final sheetId = await _sheetId();
-    if (sheetId == null) {
+    var sheetId = await _sheetId();
+    if (sheetId == null && !AppConfig.isShare) {
       _set(SyncState.noSheet, 'Add your sheet ID in Settings to sync.');
       return null;
     }
@@ -62,8 +64,14 @@ class SyncService extends ChangeNotifier {
     try {
       client = await auth.client(interactive: interactive);
       if (client == null) {
-        _set(SyncState.signedOut, 'Sign in with Google in Settings to sync.');
+        _set(SyncState.signedOut,
+            AppConfig.isShare ? 'Sign in with Google to start.' : 'Sign in with Google in Settings to sync.');
         return null;
+      }
+      if (sheetId == null) {
+        // Shared build: find or make the tracker in the person's own Drive.
+        sheetId = await findOrCreateTracker(client);
+        await db.setSetting(SettingKey.sheetId, sheetId);
       }
       final api = sheets.SheetsApi(client);
       final result = await _run(api, sheetId);
@@ -73,6 +81,11 @@ class SyncService extends ChangeNotifier {
       return result;
     } on Object catch (e, st) {
       debugPrint('Sync failed: $e\n$st');
+      if (AppConfig.isShare && e is sheets.DetailedApiRequestError && e.status == 404) {
+        // The tracker was deleted: forget it, and the next sync finds or
+        // makes one again.
+        await db.setSetting(SettingKey.sheetId, null);
+      }
       _set(SyncState.error, _describe(e));
       return null;
     } finally {
@@ -84,7 +97,11 @@ class SyncService extends ChangeNotifier {
     if (e is AuthConfigError) return e.message;
     if (e is sheets.DetailedApiRequestError) {
       if (e.status == 403) return 'Google refused access to the sheet (403). Check you signed in with the account that owns it.';
-      if (e.status == 404) return 'Sheet not found. Check the sheet ID in Settings.';
+      if (e.status == 404) {
+        return AppConfig.isShare
+            ? 'Your tracker sheet was not found. Sync again to make a new one.'
+            : 'Sheet not found. Check the sheet ID in Settings.';
+      }
       return 'Google Sheets error ${e.status}: ${e.message}';
     }
     return 'Sync failed: $e';
@@ -101,7 +118,7 @@ class SyncService extends ChangeNotifier {
     List<List<Object?>> valuesAt(int i) =>
         i < ranges.length ? (ranges[i].values ?? const []) : const [];
 
-    final parsed = parseTransactions(valuesAt(0));
+    final parsed = await _applyFixes(api, sheetId, parseTransactions(valuesAt(0)));
     final (remote, categorised) = await _categorise(api, sheetId, parsed);
     final remoteBases = remote.map((t) => t.base).toSet();
 
@@ -270,6 +287,44 @@ class SyncService extends ChangeNotifier {
         encodeChanges([for (final c in now) if (!done.contains(encodeChanges([c]))) c]));
 
     return ([for (final t in rows) edits.containsKey(t.row) ? t.withCategory(edits[t.row]!) : t], edits.length);
+  }
+
+  /// Rewrites rows imported from a PDF statement with the fuller narration
+  /// from an Excel copy of the same statement.
+  Future<List<SheetTxn>> _applyFixes(sheets.SheetsApi api, String sheetId, List<SheetTxn> rows) async {
+    final fixes = decodeFixes(await db.getSetting(SettingKey.statementFixes));
+    if (fixes.isEmpty) return rows;
+    final out = [...rows];
+    final writes = <sheets.ValueRange>[];
+    for (final f in fixes) {
+      final i = out.indexWhere((t) => t.base == f.base);
+      if (i < 0) continue;
+      final t = out[i];
+      final r = t.row + 2;
+      writes.add(sheets.ValueRange(range: 'Transactions!C$r', values: [
+        [f.description]
+      ]));
+      if (f.balanceAfter != null) {
+        writes.add(sheets.ValueRange(range: 'Transactions!G$r', values: [
+          [f.balanceAfter]
+        ]));
+      }
+      writes.add(sheets.ValueRange(range: 'Transactions!H$r', values: [
+        [f.source]
+      ]));
+      out[i] = t.withText(description: f.description, balanceAfter: f.balanceAfter ?? t.balanceAfter, source: f.source);
+    }
+    if (writes.isNotEmpty) {
+      await api.spreadsheets.values.batchUpdate(
+        sheets.BatchUpdateValuesRequest(valueInputOption: 'RAW', data: writes),
+        sheetId,
+      );
+    }
+    // Rows not found are dropped: the sheet no longer has them as they were.
+    final now = decodeFixes(await db.getSetting(SettingKey.statementFixes));
+    final done = fixes.map((f) => f.base).toSet();
+    await db.setSetting(SettingKey.statementFixes, encodeFixes([for (final f in now) if (!done.contains(f.base)) f]));
+    return out;
   }
 
   /// B5 = credit limit, B6 = spent and not yet paid. A new B6 value replaces

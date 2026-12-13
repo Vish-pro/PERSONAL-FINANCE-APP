@@ -2,6 +2,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'auth/google_auth.dart';
+import 'config.dart';
 import 'data/db.dart';
 import 'ui/app_data.dart';
 import 'ui/home.dart';
@@ -22,7 +23,7 @@ class FinanceApp extends StatelessWidget {
   Widget build(BuildContext context) => AppScope(
         data: data,
         child: MaterialApp(
-          title: 'Money',
+          title: AppConfig.appName,
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
