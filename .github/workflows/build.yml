@@ -47,8 +47,8 @@ jobs:
           cache: true
       - name: Build settings from secrets
         env:
-          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
-          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: python3 tool/write_dart_defines.py dart_defines.json
       - name: Release signing key
         env:
@@ -96,8 +96,8 @@ jobs:
       - name: Build settings from secrets
         shell: bash
         env:
-          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
-          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: python tool/write_dart_defines.py dart_defines.json
       - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define-from-file=dart_defines.json
       - name: Clean up secrets

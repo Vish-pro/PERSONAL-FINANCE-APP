@@ -40,7 +40,9 @@ class SettingsPage extends StatelessWidget {
                     title: const Text('Google sign-in client'),
                     subtitle: Text(d.auth.clientId == null
                         ? 'Not set. Add your Desktop OAuth client ID and secret.'
-                        : _shortId(d.auth.clientId!)),
+                        : d.auth.usingOwnClient
+                            ? '${_shortId(d.auth.clientId!)} (yours${d.auth.hasBuiltInClient ? ', instead of the built-in one' : ''})'
+                            : 'Built into the app. Tap to use a different one.'),
                     trailing: const Icon(Icons.edit_outlined),
                     onTap: () => _editClient(context, d),
                   ),
@@ -192,7 +194,7 @@ class SettingsPage extends StatelessWidget {
   }
 
   Future<void> _editClient(BuildContext context, AppData d) async {
-    final id = TextEditingController(text: d.auth.clientId ?? '');
+    final id = TextEditingController(text: d.auth.usingOwnClient ? d.auth.clientId ?? '' : '');
     final secret = TextEditingController();
     final result = await showDialog<OAuthClient?>(
       context: context,
@@ -200,7 +202,8 @@ class SettingsPage extends StatelessWidget {
         title: const Text('Google sign-in client'),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('From Google Cloud, Clients, your Desktop app client. '
+            Text('${d.auth.hasBuiltInClient ? 'Optional: this app already has a client built in. Only fill this in to use a different one. ' : ''}'
+                'From Google Cloud, Clients, your Desktop app client. '
                 'You can also paste the whole downloaded JSON into the first box.'),
             const SizedBox(height: 12),
             TextField(
@@ -218,10 +221,10 @@ class SettingsPage extends StatelessWidget {
           ]),
         ),
         actions: [
-          if (d.auth.clientId != null)
+          if (d.auth.usingOwnClient)
             TextButton(
               onPressed: () => Navigator.pop(ctx, const OAuthClient('', '')),
-              child: const Text('Remove'),
+              child: Text(d.auth.hasBuiltInClient ? 'Use built-in' : 'Remove'),
             ),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(

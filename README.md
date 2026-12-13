@@ -42,7 +42,9 @@ Spending excludes transfers, self transfers, card bill payments, EMIs, fixed dep
 2. **Google Auth Platform → Branding / Audience:** user type *External*, add your Gmail as a test user.
    - In *Testing* status Google expires refresh tokens after 7 days, so you'd sign in again weekly. To avoid that, publish it (*In production*). As an unverified personal app you'll see an "unverified app" warning on sign-in; continue past it. No verification is needed for your own use (under 100 users).
 3. **Google Auth Platform → Clients → Create client**, type **Desktop app**. Copy its client ID and secret, or download its JSON.
-4. In the app on each device: **Settings → Google sign-in client**, paste the client ID (or the whole JSON) and the secret, Save, then **Sign in with Google**.
+4. Either build it in (add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as GitHub secrets, step 3) or, in the app on each device, open **Settings → Google sign-in client**, paste the client ID (or the whole JSON) and the secret, and Save. Then **Sign in with Google**.
+
+A client entered in Settings replaces the built-in one; **Use built-in** in that dialog switches back. Anyone with the APK can extract a built-in client secret. Google treats Desktop secrets as non-confidential, but if it leaks you can rotate it in Google Cloud and push again.
 
 One Desktop client serves Android and Windows. Sign-in opens the browser, Google redirects to `127.0.0.1` on the device, and the app keeps the refresh token in the OS secure store. It doesn't depend on the APK's signing key, so there's no SHA-1 to register. Google treats Desktop client secrets as non-confidential, but they still stay out of this repo.
 
@@ -69,7 +71,7 @@ Repo → *Settings → Secrets and variables → Actions → New repository secr
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | `money` (or your alias) |
 | `ANDROID_KEY_PASSWORD` | Key password (if different from the keystore's) |
-| `GOOGLE_DESKTOP_CLIENT_ID` / `GOOGLE_DESKTOP_CLIENT_SECRET` | Only if you want a client built in instead of entering it in Settings |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Desktop client ID and secret to build into the app (optional; without them, enter the client in Settings). The older names `GOOGLE_DESKTOP_CLIENT_ID` / `_SECRET` still work. |
 
 Then push to `main` or re-run the **Build** workflow.
 
@@ -78,7 +80,7 @@ Then push to `main` or re-run the **Build** workflow.
 - **Builds:** use the download links at the top, or Actions → latest **Build** run → *Artifacts*.
 - **Android:** unzip, open the APK on the phone, allow "install unknown apps" for your browser or file manager.
 - **Windows:** unzip anywhere, run `finance_app.exe`. SmartScreen may warn because it's unsigned: *More info → Run anyway*.
-- In the app: **Settings → Google sign-in client**, then **Sign in with Google**, then paste your sheet's link or ID under **Sheet ID**. The repo is public, so the sheet ID is never built into the app; it stays on your device. Sign-in opens your browser; when it says you can close the page, switch back to the app.
+- In the app: **Sign in with Google** (add your client under **Settings → Google sign-in client** first if the build has none built in), then paste your sheet's link or ID under **Sheet ID**. The repo is public, so the sheet ID is never built into the app; it stays on your device. Sign-in opens your browser; when it says you can close the page, switch back to the app.
 
 ## Development
 

@@ -62,6 +62,12 @@ abstract class GoogleAuth extends ChangeNotifier {
   /// Client ID shown in Settings, or null when none is set.
   String? get clientId => null;
 
+  /// Whether this build carries its own client (from CI secrets).
+  bool get hasBuiltInClient => false;
+
+  /// Whether a client entered in Settings is overriding the built-in one.
+  bool get usingOwnClient => false;
+
   /// Saves the OAuth client entered in Settings. Signs out if it changed.
   Future<void> setClient(OAuthClient? client) async {}
 
@@ -118,6 +124,10 @@ class _BrowserAuth extends GoogleAuth {
   bool get hasClient => _effective != null;
   @override
   String? get clientId => _effective?.id;
+  @override
+  bool get hasBuiltInClient => AppConfig.googleDesktopClientId.isNotEmpty;
+  @override
+  bool get usingOwnClient => _client != null;
 
   gauth.ClientId get _clientId {
     final c = _effective;
@@ -130,7 +140,7 @@ class _BrowserAuth extends GoogleAuth {
 
   @override
   Future<void> setClient(OAuthClient? client) async {
-    final changed = client?.id != _client?.id || client?.secret != _client?.secret;
+    final before = _effective;
     if (client == null) {
       await _store.delete(key: _idKey);
       await _store.delete(key: _secretKey);
@@ -139,7 +149,8 @@ class _BrowserAuth extends GoogleAuth {
       await _store.write(key: _secretKey, value: client.secret);
     }
     _client = client;
-    if (changed) {
+    final after = _effective;
+    if (before?.id != after?.id || before?.secret != after?.secret) {
       await signOut();
     } else {
       notifyListeners();
