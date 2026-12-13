@@ -151,6 +151,10 @@ Future<gauth.AccessCredentials> exchangeCode(
   );
 }
 
+/// Shown in the browser after Google redirects back. The button uses
+/// Chrome's intent link to bring the app to the front.
 const signedInPage = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Signed in</title><body style="font-family:sans-serif;padding:32px;text-align:center">
-<h2>You're signed in</h2><p>Go back to the Money app.</p></body>''';
+<h2>Almost done</h2><p>Go back to the Money app to finish signing in.</p>
+<p><a href="intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=space.vishwa.finance_app;end"
+style="display:inline-block;padding:12px 24px;border-radius:24px;background:#3F6CDF;color:#fff;text-decoration:none">Open Money</a></p></body>''';

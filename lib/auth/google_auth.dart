@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:googleapis_auth/auth_io.dart' as gauth;
 import 'package:http/http.dart' as http;
@@ -233,6 +234,9 @@ class _BrowserAuth extends GoogleAuth {
       await launchUrl(authUrl(client, pending, AppConfig.sheetsScopes),
           mode: LaunchMode.externalApplication);
       final code = await waiting.future.timeout(const Duration(minutes: 15));
+      // Android blocks network for apps in the background, and the browser
+      // is still in front at this point. Wait until the user is back.
+      await _waitForForeground();
       await _exchange(client, pending, code);
     } finally {
       _waiting = null;
@@ -256,11 +260,44 @@ class _BrowserAuth extends GoogleAuth {
     await _exchange(_oauth, p, code);
   }
 
+  Future<void> _waitForForeground() async {
+    final WidgetsBinding b;
+    try {
+      b = WidgetsBinding.instance;
+    } on Object {
+      return; // no Flutter binding (tests)
+    }
+    final state = b.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) return;
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(onResume: () {
+      if (!back.isCompleted) back.complete();
+    });
+    try {
+      await back.future.timeout(const Duration(minutes: 10));
+    } finally {
+      listener.dispose();
+    }
+  }
+
   Future<void> _exchange(OAuthClient client, PendingSignIn p, String code) async {
     final base = http.Client();
     try {
-      final creds = await exchangeCode(base, client, p, code, AppConfig.sheetsScopes);
-      await _save(creds);
+      for (var attempt = 1;; attempt++) {
+        try {
+          final creds = await exchangeCode(base, client, p, code, AppConfig.sheetsScopes);
+          await _save(creds);
+          break;
+        } on Exception catch (e) {
+          final network = e is SocketException || e is http.ClientException;
+          if (!network) rethrow;
+          if (attempt >= 3) {
+            throw OAuthFlowError(
+                "Couldn't reach Google from the app. Check the connection, then use Finish sign-in and paste the browser's address again.");
+          }
+          await Future<void>.delayed(Duration(seconds: 2 * attempt));
+        }
+      }
     } finally {
       base.close();
     }
