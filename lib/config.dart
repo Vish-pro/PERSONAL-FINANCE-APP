@@ -25,4 +25,9 @@ abstract final class SheetLayout {
   static const String transactionsAppend = 'Transactions!A:I';
   static const String cardValues = "'Credit Card'!B5:B6";
   static const String loans = 'EMI!A4:P60';
+  static const String rules = 'Rules!A1:J';
+  static const String rulesAppend = 'Rules!A:J';
+
+  /// Category cell of a Transactions data row (0-based, row 0 is sheet row 2).
+  static String categoryCell(int dataRow) => 'Transactions!D${dataRow + 2}';
 }

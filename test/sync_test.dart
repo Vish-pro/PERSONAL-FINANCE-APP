@@ -4,7 +4,9 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finance_app/auth/google_auth.dart';
 import 'package:finance_app/data/db.dart';
+import 'package:finance_app/data/sheet_parse.dart' show baseKey;
 import 'package:finance_app/data/sync.dart';
+import 'package:finance_app/logic/rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -21,6 +23,11 @@ class FakeSheet {
   Object cardUsed = 1200;
   final appended = <List<Object?>>[];
   int appendCalls = 0;
+
+  /// Rules tab rows (header first); null = no Rules tab.
+  List<List<Object?>>? rules;
+  final rulesAppended = <List<Object?>>[];
+  final cellWrites = <String, Object?>{};
 
   http.Client client() => MockClient((req) async {
         final path = Uri.decodeComponent(req.url.path);
@@ -45,6 +52,31 @@ class FakeSheet {
             200,
             headers: {'content-type': 'application/json'},
           );
+        }
+        if (req.method == 'GET' && path.contains('/values/Rules')) {
+          if (rules == null) {
+            return http.Response(jsonEncode({'error': {'code': 400, 'message': 'Unable to parse range'}}), 400,
+                headers: {'content-type': 'application/json'});
+          }
+          return http.Response(jsonEncode({'values': rules}), 200, headers: {'content-type': 'application/json'});
+        }
+        if (req.method == 'POST' && path.endsWith('/values:batchUpdate')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          for (final d in (body['data'] as List)) {
+            final m = d as Map<String, dynamic>;
+            final v = ((m['values'] as List).first as List).first;
+            cellWrites[m['range'] as String] = v;
+            final row = RegExp(r'^Transactions!D(\d+)$').firstMatch(m['range'] as String);
+            if (row != null) txns[int.parse(row.group(1)!) - 2][3] = v;
+          }
+          return http.Response('{}', 200, headers: {'content-type': 'application/json'});
+        }
+        if (req.method == 'POST' && path.contains('/values/Rules') && path.contains(':append')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          for (final r in (body['values'] as List)) {
+            rulesAppended.add(List<Object?>.from(r as List));
+          }
+          return http.Response('{}', 200, headers: {'content-type': 'application/json'});
         }
         if (req.method == 'POST' && path.contains(':append')) {
           appendCalls++;
@@ -159,5 +191,81 @@ void main() {
     await db.setSetting(SettingKey.sheetId, null);
     expect(await sync.sync(), isNull);
     expect(sync.state, SyncState.noSheet);
+  });
+
+  group('categories', () {
+    setUp(() {
+      sheet.txns = [
+        [46000, 'Test Bank ••0001', 'UPI · DEMO BAKERY', '', 120, '', 9880, 'Alert email', ''],
+        [46001, 'Test Bank ••0001', 'UPI · TEST MART · petrol', '', 500, '', 9380, 'Alert email', ''],
+        [46002, 'Test Bank ••0001', 'UPI · NOBODY KNOWN', '', 50, '', 9330, 'Alert email', ''],
+        [46003, 'Test Bank ••0001', 'UPI · TEST MART', 'Shops & merchants (UPI)', 80, '', 9250, 'Alert email', ''],
+        [46004, 'Test Bank ••0001', 'UPI · DEMO BAKERY', 'Food & dining', 90, '', 9160, 'Alert email', ''],
+      ];
+      sheet.rules = [
+        ['Type', 'Match', 'Direction', 'Amount (₹)', 'Category', 'Who', 'Source', 'Notes', 'Short forms (SBI 8 / Canara 9)', 'Times seen'],
+        ['Payee', 'DEMO BAKERY', 'Debit', '', 'Food & dining', '', 'Past rows', '', '', 2],
+        ['Payee', 'TEST MART', 'Debit', '', 'Shops & merchants (UPI)', '', 'Past rows', '', '', 3],
+        ['Keyword', 'petrol, fuel', 'Debit', '', 'Fuel & vehicle', '', 'Suggested', ''],
+      ];
+    });
+
+    test('blank categories are filled from the Rules tab and written back', () async {
+      final r = await sync.sync();
+      expect(sync.message, isNull);
+      expect(r!.categorised, 2);
+      expect(sheet.cellWrites, {'Transactions!D2': 'Food & dining', 'Transactions!D3': 'Fuel & vehicle'});
+      final cats = {for (final t in await all()) t.description: t.category};
+      expect(cats['UPI · NOBODY KNOWN'], 'Uncategorized');
+      expect(cats['UPI · TEST MART · petrol'], 'Fuel & vehicle');
+      expect(await db.getSetting(SettingKey.categoryRules), contains('DEMO BAKERY'));
+    });
+
+    test('a category changed in the app updates the rule, past rows and the sheet', () async {
+      await sync.sync();
+      final mart = (await all()).firstWhere((t) => t.description == 'UPI · TEST MART');
+      await db.setSetting(SettingKey.categoryChanges, encodeChanges([
+        CategoryChange(
+          base: baseKey(date: mart.date, account: mart.account, debit: mart.debit, credit: mart.credit, description: mart.description),
+          payee: 'TEST MART',
+          direction: RuleDirection.debit,
+          category: 'Groceries',
+          applyToPayee: true,
+        ),
+      ]));
+      sheet.cellWrites.clear();
+      await sync.sync();
+      expect(sync.message, isNull);
+      // Both TEST MART rows change; the rule row is updated in place.
+      expect(sheet.cellWrites['Transactions!D3'], 'Groceries');
+      expect(sheet.cellWrites['Transactions!D5'], 'Groceries');
+      expect(sheet.cellWrites['Rules!E3'], 'Groceries');
+      expect(sheet.cellWrites['Rules!G3'], 'Set in app');
+      expect(sheet.rulesAppended, isEmpty);
+      expect(await db.getSetting(SettingKey.categoryChanges), anyOf(isNull, '[]'));
+      final cats = [for (final t in await all()) if (t.description.contains('TEST MART')) t.category];
+      expect(cats, ['Groceries', 'Groceries']);
+    });
+
+    test('a rule for a new payee is added to the tab; no tab means no failure', () async {
+      await sync.sync();
+      final x = (await all()).firstWhere((t) => t.description == 'UPI · NOBODY KNOWN');
+      await db.setSetting(SettingKey.categoryChanges, encodeChanges([
+        CategoryChange(
+          base: baseKey(date: x.date, account: x.account, debit: x.debit, credit: x.credit, description: x.description),
+          payee: 'NOBODY KNOWN',
+          direction: RuleDirection.debit,
+          category: 'Gifts',
+          applyToPayee: true,
+        ),
+      ]));
+      await sync.sync();
+      expect(sheet.rulesAppended.single.take(7), ['Payee', 'NOBODY KNOWN', 'Debit', '', 'Gifts', '', 'Set in app']);
+
+      sheet.rules = null;
+      final r = await sync.sync();
+      expect(sync.message, isNull);
+      expect(r, isNotNull);
+    });
   });
 }

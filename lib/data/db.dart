@@ -71,6 +71,12 @@ abstract final class SettingKey {
   static const cardDueDay = 'card_due_day';
   static const cardWarnPct = 'card_warn_pct';
   static const lastSync = 'last_sync';
+
+  /// Rules tab as last read, plus rules set in the app (JSON).
+  static const categoryRules = 'category_rules';
+
+  /// Categories changed in the app that still have to reach the sheet (JSON).
+  static const categoryChanges = 'category_changes';
 }
 
 @DriftDatabase(tables: [Txns, Loans, Budgets, Settings])
@@ -106,6 +112,9 @@ class AppDb extends _$AppDb {
       (select(txns)..where((t) => t.synced.equals(false))).get();
 
   Future<void> addLocalTxn(TxnsCompanion entry) => into(txns).insert(entry);
+
+  Future<void> setCategory(Iterable<int> ids, String category) =>
+      (update(txns)..where((t) => t.id.isIn(ids))).write(TxnsCompanion(category: Value(category)));
 
   Future<void> deletePending(int id) =>
       (delete(txns)..where((t) => t.id.equals(id) & t.synced.equals(false))).go();

@@ -42,7 +42,7 @@ void main() {
     expect(rows, hasLength(2));
     expect(rows[0].debit, 120);
     expect(rows[0].balanceAfter, 880);
-    expect(rows[1].category, 'Other');
+    expect(rows[1].category, 'Uncategorized');
     expect(rows[1].credit, 5000);
     expect(rows[1].inferred, isTrue);
     expect(rows[1].row, 2);

@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../logic/rules.dart';
 
 // Pure helpers for turning sheet cells into typed values. Kept free of
 // Flutter and database imports so they can be unit-tested directly.
@@ -105,6 +106,19 @@ class SheetTxn {
   /// 0-based position among data rows; keeps same-day order stable.
   final int row;
 
+  SheetTxn withCategory(String c) => SheetTxn(
+        date: date,
+        account: account,
+        description: description,
+        category: c,
+        debit: debit,
+        credit: credit,
+        balanceAfter: balanceAfter,
+        source: source,
+        inferred: inferred,
+        row: row,
+      );
+
   String get base => baseKey(
         date: date,
         account: account,
@@ -139,8 +153,8 @@ List<SheetTxn> parseTransactions(List<List<Object?>> rows) {
       date: date,
       account: account,
       description: cell(2)?.toString().trim() ?? '',
-      category: (cell(3)?.toString().trim() ?? '').isEmpty
-          ? 'Other'
+      category: isUncategorized(cell(3)?.toString() ?? '')
+          ? uncategorized
           : cell(3).toString().trim(),
       debit: (parseAmount(cell(4)) ?? 0).abs(),
       credit: (parseAmount(cell(5)) ?? 0).abs(),

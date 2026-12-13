@@ -28,7 +28,22 @@ class _AddEntryState extends State<_AddEntry> {
   DateTime _date = dayOf(DateTime.now());
   String? _account;
   String _category = defaultSpendCategories.first;
+  bool _categoryPicked = false;
+  bool _suggested = false;
   bool _saving = false;
+
+  /// Picks the category from the sheet's rules while the user hasn't chosen one.
+  void _suggest(AppData d) {
+    if (_categoryPicked) return;
+    final amount = double.tryParse(_amount.text.replaceAll(',', '')) ?? 0;
+    final c = d.suggestCategory(_desc.text, debit: _isIn ? 0 : amount, credit: _isIn ? amount : 0);
+    if (c != null && c != _category) {
+      setState(() {
+        _category = c;
+        _suggested = true;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +53,8 @@ class _AddEntryState extends State<_AddEntry> {
     final categories = _isIn
         ? d.categories.where((c) => !isSpendingCategory(c)).toList()
         : d.categories;
-    if (!categories.contains(_category)) _category = categories.first;
+    if (!categories.contains(_category) && !_suggested) _category = categories.first;
+    final shown = categories.contains(_category) ? categories : [_category, ...categories];
 
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 0, 20, MediaQuery.viewInsetsOf(context).bottom + 20),
@@ -54,7 +70,13 @@ class _AddEntryState extends State<_AddEntry> {
                 ButtonSegment(value: true, label: Text('Money in'), icon: Icon(Icons.south_west)),
               ],
               selected: {_isIn},
-              onSelectionChanged: (s) => setState(() => _isIn = s.first),
+              onSelectionChanged: (s) {
+                setState(() {
+                  _isIn = s.first;
+                  _suggested = false;
+                });
+                _suggest(d);
+              },
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -74,6 +96,7 @@ class _AddEntryState extends State<_AddEntry> {
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(labelText: 'Description'),
               validator: (v) => (v ?? '').trim().isEmpty ? 'Add a short description' : null,
+              onChanged: (_) => _suggest(d),
             ),
             const SizedBox(height: 12),
             if (accounts.isEmpty)
@@ -96,11 +119,12 @@ class _AddEntryState extends State<_AddEntry> {
               ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              key: ValueKey(_category),
               initialValue: _category,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Category'),
               items: [
-                for (final c in categories)
+                for (final c in shown)
                   DropdownMenuItem(
                     value: c,
                     child: Row(children: [
@@ -110,7 +134,11 @@ class _AddEntryState extends State<_AddEntry> {
                     ]),
                   ),
               ],
-              onChanged: (v) => setState(() => _category = v ?? _category),
+              onChanged: (v) => setState(() {
+                _category = v ?? _category;
+                _categoryPicked = true;
+                _suggested = false;
+              }),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

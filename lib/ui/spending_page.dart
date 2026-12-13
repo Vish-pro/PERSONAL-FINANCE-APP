@@ -7,6 +7,7 @@ import 'app_data.dart';
 import 'format.dart';
 import 'report_page.dart';
 import 'widgets.dart';
+import 'category_sheet.dart';
 
 class SpendingPage extends StatefulWidget {
   const SpendingPage({super.key});
@@ -350,6 +351,7 @@ class TxnTile extends StatelessWidget {
           color: isIn ? const Color(0xFF2E9E6A) : theme.colorScheme.onSurface,
         ),
       ),
+      onTap: () => showCategorySheet(context, txn),
       onLongPress: txn.synced
           ? null
           : () async {

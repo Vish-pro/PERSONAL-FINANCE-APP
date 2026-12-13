@@ -8,6 +8,8 @@ import '../data/db.dart';
 import '../data/sync.dart';
 import '../logic/finance.dart';
 import '../logic/report.dart';
+import '../logic/rules.dart';
+import '../data/sheet_parse.dart' show baseKey;
 
 /// Holds the latest database contents and the derived figures every screen
 /// uses, recomputed when the underlying tables change.
@@ -131,6 +133,59 @@ class AppData extends ChangeNotifier {
   Future<void> forgetReport(ReportSpec spec) => _saveReports(removeSavedReport(savedReports, spec));
 
   int get pendingCount => txns.where((t) => !t.synced).length;
+
+  String? _rulesRaw;
+  Categoriser _categoriser = Categoriser(const []);
+
+  /// Category rules from the sheet's Rules tab plus those set in the app.
+  Categoriser get categoriser {
+    final raw = settings[SettingKey.categoryRules];
+    if (raw != _rulesRaw) {
+      _rulesRaw = raw;
+      _categoriser = Categoriser(decodeRules(raw));
+    }
+    return _categoriser;
+  }
+
+  String? suggestCategory(String description, {required double debit, required double credit}) =>
+      description.trim().isEmpty
+          ? null
+          : categoriser.categorise(description: description, debit: debit, credit: credit);
+
+  /// Other entries a payee rule for [t] would cover.
+  List<Txn> samePayeeAs(Txn t) {
+    final payee = payeeOf(t.description);
+    if (payee.isEmpty) return const [];
+    final dir = directionOf(t.debit, t.credit);
+    return [
+      for (final x in txns)
+        if (x.id != t.id && directionOf(x.debit, x.credit) == dir && samePayee(payee, x.description)) x,
+    ];
+  }
+
+  /// Sets [t]'s category on this device now and in the sheet on the next sync.
+  /// With [applyToPayee], every entry with the same payee changes too and a
+  /// payee rule is saved, so future entries get this category.
+  Future<void> changeCategory(Txn t, String category, {required bool applyToPayee}) async {
+    final payee = payeeOf(t.description);
+    final all = applyToPayee && payee.isNotEmpty;
+    await db.setCategory([t.id, if (all) ...samePayeeAs(t).map((x) => x.id)], category);
+    final change = CategoryChange(
+      base: baseKey(
+          date: t.date, account: t.account, debit: t.debit, credit: t.credit, description: t.description),
+      payee: payee,
+      direction: directionOf(t.debit, t.credit),
+      category: category,
+      applyToPayee: all,
+    );
+    final pending = decodeChanges(await db.getSetting(SettingKey.categoryChanges));
+    await db.setSetting(SettingKey.categoryChanges, encodeChanges([...pending, change]));
+    if (all) {
+      final rules = decodeRules(await db.getSetting(SettingKey.categoryRules));
+      await db.setSetting(SettingKey.categoryRules, encodeRules(mergeRule(rules, change.rule)));
+    }
+    unawaited(sync.sync());
+  }
 
   /// Adds an entry made in the app. For bank accounts the balance after is
   /// worked out from the last known balance when the entry is the newest.

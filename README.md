@@ -11,9 +11,11 @@ One Flutter codebase. GitHub Actions builds an Android APK and a Windows app on 
 - **Latest spending and View all:** the 10 newest expenses on the Spending tab; View all lists every expense month by month with a category split.
 - **Reports:** any mix of categories, accounts and dates (presets or your own), compared with the period before or any other period; bar or line trend, category donut, side-by-side category bars, each with its table. Figures are worked out fresh every time; only report settings (recent and pinned) are kept on the device. Download any report as PDF (charts and tables) or CSV (pivot table, or every entry).
 - **Shops and pivot:** each expense gets a clean shop or payee name from its description ("UPI · DEMO CAFE PRIVATE LIMIT" → "Demo Cafe"); spelling variants and names the bank cut short are grouped. Filter reports by one or more shops, or search the description text. The pivot groups rows by category, shop, account, month, week or day, with an optional second field across the top, showing total, count or average; tap any number to see the entries behind it.
+- **Automatic categories:** on every sync the app reads the sheet's **Rules** tab (columns found by header: Type, Match, Direction, Amount, Category, Source, Short forms, Times seen) and fills in rows with no category. Order: amount rule, specific payee rule (matches bank short forms such as 8 or 9 letter cuts), a whole word in the UPI note or narration, broad payee rule (people, shops, other), else *Uncategorized*. The chosen category is written back to the Transactions tab.
+- **Change a category:** tap any entry. Keep "Always use this for this payee" ticked to change every entry from that payee and save a payee rule in the Rules tab (or update the existing one), so future entries get it too. Works offline; it reaches the sheet on the next sync.
 - **Card:** limit, used, available, due date, and a warning from 25% that turns red at 30% of the limit (the line is adjustable).
 - **EMIs:** each loan's EMI, EMIs paid, amount paid and amount left.
-- **Add entry:** money in or out, offline; synced to the sheet when possible.
+- **Add entry:** money in or out, offline; the category is suggested from the rules as you type; synced to the sheet when possible.
 
 ## How data works
 

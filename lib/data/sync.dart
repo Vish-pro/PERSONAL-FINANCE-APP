@@ -5,15 +5,19 @@ import 'package:http/http.dart' as http;
 
 import '../auth/google_auth.dart';
 import '../config.dart';
+import '../logic/rules.dart';
 import 'db.dart';
 import 'sheet_parse.dart';
 
 enum SyncState { idle, running, ok, error, signedOut, noSheet }
 
 class SyncResult {
-  const SyncResult({this.pulled = 0, this.pushed = 0, this.skipped = 0});
+  const SyncResult({this.pulled = 0, this.pushed = 0, this.skipped = 0, this.categorised = 0});
   final int pulled;
   final int pushed;
+
+  /// Sheet rows whose category was set or changed by a rule this sync.
+  final int categorised;
 
   /// Local entries not pushed because the sheet already had the same
   /// date, account, amount and description (usually from the nightly update).
@@ -97,7 +101,8 @@ class SyncService extends ChangeNotifier {
     List<List<Object?>> valuesAt(int i) =>
         i < ranges.length ? (ranges[i].values ?? const []) : const [];
 
-    final remote = parseTransactions(valuesAt(0));
+    final parsed = parseTransactions(valuesAt(0));
+    final (remote, categorised) = await _categorise(api, sheetId, parsed);
     final remoteBases = remote.map((t) => t.base).toSet();
 
     // Push local entries the sheet doesn't already have.
@@ -167,7 +172,104 @@ class SyncService extends ChangeNotifier {
     await _applyLoans(valuesAt(2));
 
     return SyncResult(
-        pulled: remote.length, pushed: pushedRows.length, skipped: skipped.length);
+        pulled: remote.length,
+        pushed: pushedRows.length,
+        skipped: skipped.length,
+        categorised: categorised);
+  }
+
+  /// Reads the Rules tab, applies categories changed in the app, fills in
+  /// rows that have no category, and writes both back to the sheet.
+  Future<(List<SheetTxn>, int)> _categorise(
+      sheets.SheetsApi api, String sheetId, List<SheetTxn> rows) async {
+    List<List<Object?>>? ruleRows;
+    try {
+      final got = await api.spreadsheets.values.get(sheetId, SheetLayout.rules,
+          valueRenderOption: 'UNFORMATTED_VALUE');
+      ruleRows = got.values ?? const [];
+    } on sheets.DetailedApiRequestError catch (e) {
+      // 400: no Rules tab yet. Keep the rules saved on this device.
+      if (e.status != 400) rethrow;
+    }
+    var rules = ruleRows == null
+        ? decodeRules(await db.getSetting(SettingKey.categoryRules))
+        : parseRules(ruleRows);
+    final changes = decodeChanges(await db.getSetting(SettingKey.categoryChanges));
+
+    // Categories picked in the app win over everything else.
+    final edits = <int, String>{};
+    for (final c in changes) {
+      for (final t in rows) {
+        final match = t.base == c.base ||
+            (c.applyToPayee &&
+                c.payee.isNotEmpty &&
+                directionOf(t.debit, t.credit) == c.direction &&
+                samePayee(c.payee, t.description));
+        if (match) edits[t.row] = c.category;
+      }
+      if (c.applyToPayee && c.payee.isNotEmpty) rules = mergeRule(rules, c.rule);
+    }
+
+    final cat = Categoriser(rules);
+    if (!cat.isEmpty) {
+      for (final t in rows) {
+        if (edits.containsKey(t.row) || !isUncategorized(t.category)) continue;
+        final c = cat.categorise(description: t.description, debit: t.debit, credit: t.credit);
+        if (c != null) edits[t.row] = c;
+      }
+    }
+    edits.removeWhere((row, c) => rows.any((t) => t.row == row && t.category == c));
+
+    final writes = <sheets.ValueRange>[
+      for (final e in edits.entries)
+        sheets.ValueRange(range: SheetLayout.categoryCell(e.key), values: [
+          [e.value]
+        ]),
+    ];
+    if (ruleRows != null && ruleRows.isNotEmpty) {
+      final cols = RuleColumns(ruleRows.first);
+      final append = <List<Object?>>[];
+      for (final c in changes) {
+        if (!c.applyToPayee || c.payee.isEmpty) continue;
+        final existing = rules.where((r) =>
+            r.type == RuleType.payee && r.key == keyOf(c.payee) && r.direction == c.direction && r.row != null);
+        if (existing.isNotEmpty) {
+          writes.addAll([
+            for (final u in cols.updates(existing.first.row!, c.category))
+              sheets.ValueRange(range: u.range, values: [
+                [u.value]
+              ]),
+          ]);
+        } else {
+          final seen = rows.where((t) => samePayee(c.payee, t.description)).length;
+          append.add(cols.newRow(c.rule, shortForms(c.payee), seen));
+        }
+      }
+      if (append.isNotEmpty) {
+        await api.spreadsheets.values.append(
+          sheets.ValueRange(values: append),
+          sheetId,
+          SheetLayout.rulesAppend,
+          valueInputOption: 'RAW',
+          insertDataOption: 'INSERT_ROWS',
+        );
+      }
+    }
+    if (writes.isNotEmpty) {
+      await api.spreadsheets.values.batchUpdate(
+        sheets.BatchUpdateValuesRequest(valueInputOption: 'RAW', data: writes),
+        sheetId,
+      );
+    }
+
+    await db.setSetting(SettingKey.categoryRules, encodeRules(rules));
+    // Keep changes made while this sync ran.
+    final now = decodeChanges(await db.getSetting(SettingKey.categoryChanges));
+    final done = changes.map((c) => encodeChanges([c])).toSet();
+    await db.setSetting(SettingKey.categoryChanges,
+        encodeChanges([for (final c in now) if (!done.contains(encodeChanges([c]))) c]));
+
+    return ([for (final t in rows) edits.containsKey(t.row) ? t.withCategory(edits[t.row]!) : t], edits.length);
   }
 
   /// B5 = credit limit, B6 = spent and not yet paid. A new B6 value replaces

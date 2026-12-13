@@ -85,6 +85,22 @@ void main() {
       await tester.tap(find.text('Spending').last);
       await tester.pumpAndSettle();
       expect(find.text('Latest spending'), findsOneWidget);
+      // Change an entry's category from its row.
+      await tester.tap(find.text('Dinner').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Always use this for this payee'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Groceries').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      for (var i = 0; i < 10 && find.text('Always use this for this payee').evaluate().isNotEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Always use this for this payee'), findsNothing);
+      expect(data.txns.firstWhere((t) => t.description == 'Dinner').category, 'Groceries');
+      expect(tester.takeException(), isNull);
       await tester.tap(find.text('View all'));
       await tester.pumpAndSettle();
       expect(find.text('All spending'), findsOneWidget);
@@ -126,8 +142,10 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
       }
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pumpAndSettle();
+      for (var i = 0; i < 20 && data.savedReports.isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pumpAndSettle();
+      }
       expect(data.savedReports, isNotEmpty);
 
       await tester.tap(find.text('Card').last);
